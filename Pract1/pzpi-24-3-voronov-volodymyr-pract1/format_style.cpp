@@ -1,5 +1,6 @@
 // 1. Allman Style (дужка на новому рядку)
-void processData(const Buffer& buf) {
+void processData(const Buffer& buf) 
+{
     if (buf.isValid())
     {
         execute();
