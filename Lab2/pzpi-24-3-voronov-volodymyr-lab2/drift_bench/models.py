@@ -1,0 +1,231 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from database import Base
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Role(Base):
+    __tablename__ = "roles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    users: Mapped[list["User"]] = relationship("User", back_populates="role")
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    role_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("roles.id", ondelete="RESTRICT"), nullable=False
+    )
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    preferred_locale: Mapped[str] = mapped_column(String(10), nullable=False, default="uk")
+    preferred_units: Mapped[str] = mapped_column(String(10), nullable=False, default="SI")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    role: Mapped["Role"] = relationship("Role", back_populates="users")
+    # passive_deletes=True передає обробку ON DELETE SET NULL безпосередньо СУБД (вимога GDPR)
+    auth_logs: Mapped[list["AuthLog"]] = relationship(
+        "AuthLog", back_populates="user", passive_deletes=True
+    )
+    registered_benches: Mapped[list["Bench"]] = relationship(
+        "Bench", back_populates="registered_by_user", passive_deletes=True
+    )
+    calibrations: Mapped[list["Calibration"]] = relationship(
+        "Calibration", back_populates="created_by_user", passive_deletes=True
+    )
+    experiment_sessions: Mapped[list["ExperimentSession"]] = relationship(
+        "ExperimentSession", back_populates="user", passive_deletes=True
+    )
+
+
+class AuthLog(Base):
+    __tablename__ = "auth_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    user: Mapped["User | None"] = relationship("User", back_populates="auth_logs")
+
+
+class Bench(Base):
+    __tablename__ = "benches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    serial_number: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    firmware_version: Mapped[str] = mapped_column(String(50), nullable=False)
+    sampling_rate_hz: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="offline")
+    registered_by: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    registered_by_user: Mapped["User | None"] = relationship(
+        "User", back_populates="registered_benches"
+    )
+    calibrations: Mapped[list["Calibration"]] = relationship(
+        "Calibration", back_populates="bench", passive_deletes=True
+    )
+    experiment_sessions: Mapped[list["ExperimentSession"]] = relationship(
+        "ExperimentSession", back_populates="bench", passive_deletes=True
+    )
+
+
+class Calibration(Base):
+    __tablename__ = "calibrations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    bench_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("benches.id", ondelete="CASCADE"), nullable=False
+    )
+    accel_bias_x: Mapped[float] = mapped_column(Float, nullable=False)
+    accel_bias_y: Mapped[float] = mapped_column(Float, nullable=False)
+    accel_bias_z: Mapped[float] = mapped_column(Float, nullable=False)
+    gyro_bias_x: Mapped[float] = mapped_column(Float, nullable=False)
+    gyro_bias_y: Mapped[float] = mapped_column(Float, nullable=False)
+    gyro_bias_z: Mapped[float] = mapped_column(Float, nullable=False)
+    encoder_ticks_per_meter: Mapped[float] = mapped_column(Float, nullable=False)
+    calibrated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    created_by: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    bench: Mapped["Bench"] = relationship("Bench", back_populates="calibrations")
+    created_by_user: Mapped["User | None"] = relationship(
+        "User", back_populates="calibrations"
+    )
+    experiment_sessions: Mapped[list["ExperimentSession"]] = relationship(
+        "ExperimentSession", back_populates="calibration", passive_deletes=True
+    )
+
+
+class ExperimentSession(Base):
+    __tablename__ = "experiment_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    bench_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("benches.id", ondelete="RESTRICT"), nullable=False
+    )
+    user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    calibration_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("calibrations.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="created")
+
+    bench: Mapped["Bench"] = relationship("Bench", back_populates="experiment_sessions")
+    user: Mapped["User | None"] = relationship("User", back_populates="experiment_sessions")
+    calibration: Mapped["Calibration | None"] = relationship(
+        "Calibration", back_populates="experiment_sessions"
+    )
+    imu_samples: Mapped[list["ImuSample"]] = relationship(
+        "ImuSample", back_populates="session", passive_deletes=True
+    )
+    encoder_events: Mapped[list["EncoderEvent"]] = relationship(
+        "EncoderEvent", back_populates="session", passive_deletes=True
+    )
+    drift_analysis: Mapped["DriftAnalysis | None"] = relationship(
+        "DriftAnalysis", back_populates="session", uselist=False, passive_deletes=True
+    )
+
+
+class ImuSample(Base):
+    __tablename__ = "imu_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    session_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("experiment_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    timestamp_us: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    ax: Mapped[float] = mapped_column(Float, nullable=False)
+    ay: Mapped[float] = mapped_column(Float, nullable=False)
+    az: Mapped[float] = mapped_column(Float, nullable=False)
+    gx: Mapped[float] = mapped_column(Float, nullable=False)
+    gy: Mapped[float] = mapped_column(Float, nullable=False)
+    gz: Mapped[float] = mapped_column(Float, nullable=False)
+    checksum_valid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    session: Mapped["ExperimentSession"] = relationship(
+        "ExperimentSession", back_populates="imu_samples"
+    )
+
+
+class EncoderEvent(Base):
+    __tablename__ = "encoder_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    session_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("experiment_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    timestamp_us: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    position_m: Mapped[float] = mapped_column(Float, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(20), nullable=False)
+
+    session: Mapped["ExperimentSession"] = relationship(
+        "ExperimentSession", back_populates="encoder_events"
+    )
+
+
+class DriftAnalysis(Base):
+    __tablename__ = "drift_analyses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    session_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("experiment_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    max_drift_m: Mapped[float] = mapped_column(Float, nullable=False)
+    rms_error_m: Mapped[float] = mapped_column(Float, nullable=False)
+    total_distance_m: Mapped[float] = mapped_column(Float, nullable=False)
+    calculated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    session: Mapped["ExperimentSession"] = relationship(
+        "ExperimentSession", back_populates="drift_analysis"
+    )
