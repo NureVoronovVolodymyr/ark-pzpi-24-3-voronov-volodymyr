@@ -1,3 +1,5 @@
+"""Конфігурація підключення до БД та керування сесіями SQLAlchemy."""
+
 import os
 from collections.abc import Generator
 
@@ -9,7 +11,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
 
 
 class Base(DeclarativeBase):
-    pass
+    """Базовий клас для всіх ORM-моделей проєкту."""
 
 
 def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
@@ -20,6 +22,7 @@ def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
 
 
 def create_db_engine(database_url: str, **kwargs) -> Engine:
+    """Створює рушій SQLAlchemy для PostgreSQL або SQLite із підтримкою зовнішніх ключів."""
     connect_args = kwargs.pop("connect_args", {})
     if database_url.startswith("sqlite"):
         connect_args.setdefault("check_same_thread", False)
@@ -35,6 +38,7 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def get_db() -> Generator[Session, None, None]:
+    """FastAPI-залежність, що надає ізольовану сесію БД на час обробки HTTP-запиту."""
     db = SessionLocal()
     try:
         yield db

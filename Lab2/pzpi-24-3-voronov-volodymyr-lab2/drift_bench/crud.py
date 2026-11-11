@@ -1,3 +1,5 @@
+"""Операції доступу до даних (CRUD) через SQLAlchemy 2.0 ORM."""
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -7,15 +9,18 @@ from utils.security import hash_password
 
 
 def get_roles(db: Session, skip: int = 0, limit: int = 100) -> list[models.Role]:
+    """Повертає список ролей із підтримкою пагінації."""
     stmt = select(models.Role).offset(skip).limit(limit)
     return list(db.scalars(stmt).all())
 
 
 def get_role(db: Session, role_id: int) -> models.Role | None:
+    """Шукає роль за ідентифікатором."""
     return db.get(models.Role, role_id)
 
 
 def create_role(db: Session, payload: schemas.RoleCreate) -> models.Role:
+    """Створює новий запис ролі у БД."""
     role = models.Role(**payload.model_dump())
     db.add(role)
     db.commit()
@@ -24,15 +29,18 @@ def create_role(db: Session, payload: schemas.RoleCreate) -> models.Role:
 
 
 def get_users(db: Session, skip: int = 0, limit: int = 100) -> list[models.User]:
+    """Повертає список користувачів із пагінацією."""
     stmt = select(models.User).offset(skip).limit(limit)
     return list(db.scalars(stmt).all())
 
 
 def get_user(db: Session, user_id: int) -> models.User | None:
+    """Шукає користувача за ідентифікатором."""
     return db.get(models.User, user_id)
 
 
 def create_user(db: Session, payload: schemas.UserCreate) -> models.User:
+    """Створює користувача, зберігаючи пароль виключно у вигляді хешу."""
     data = payload.model_dump(exclude={"password"})
     user = models.User(**data, password_hash=hash_password(payload.password))
     db.add(user)
@@ -41,7 +49,10 @@ def create_user(db: Session, payload: schemas.UserCreate) -> models.User:
     return user
 
 
-def update_user(db: Session, user: models.User, payload: schemas.UserUpdate) -> models.User:
+def update_user(
+    db: Session, user: models.User, payload: schemas.UserUpdate
+) -> models.User:
+    """Оновлює передані поля користувача та перехешовує пароль за потреби."""
     update_data = payload.model_dump(exclude_unset=True)
     if "password" in update_data:
         raw_password = update_data.pop("password")
@@ -55,6 +66,7 @@ def update_user(db: Session, user: models.User, payload: schemas.UserUpdate) -> 
 
 
 def delete_user(db: Session, user: models.User) -> None:
+    """Видаляє користувача; пов'язана телеметрія знеособлюється через ON DELETE SET NULL."""
     db.delete(user)
     db.commit()
 
@@ -62,6 +74,7 @@ def delete_user(db: Session, user: models.User) -> None:
 def get_auth_logs(
     db: Session, user_id: int | None = None, skip: int = 0, limit: int = 100
 ) -> list[models.AuthLog]:
+    """Повертає записи журналу автентифікації у зворотному хронологічному порядку."""
     stmt = select(models.AuthLog).order_by(models.AuthLog.created_at.desc())
     if user_id is not None:
         stmt = stmt.where(models.AuthLog.user_id == user_id)
@@ -70,6 +83,7 @@ def get_auth_logs(
 
 
 def create_auth_log(db: Session, payload: schemas.AuthLogCreate) -> models.AuthLog:
+    """Додає подію безпеки до журналу автентифікації."""
     log_entry = models.AuthLog(**payload.model_dump())
     db.add(log_entry)
     db.commit()
@@ -78,15 +92,18 @@ def create_auth_log(db: Session, payload: schemas.AuthLogCreate) -> models.AuthL
 
 
 def get_benches(db: Session, skip: int = 0, limit: int = 100) -> list[models.Bench]:
+    """Повертає перелік зареєстрованих стендів."""
     stmt = select(models.Bench).offset(skip).limit(limit)
     return list(db.scalars(stmt).all())
 
 
 def get_bench(db: Session, bench_id: int) -> models.Bench | None:
+    """Шукає випробувальний стенд за ідентифікатором."""
     return db.get(models.Bench, bench_id)
 
 
 def create_bench(db: Session, payload: schemas.BenchCreate) -> models.Bench:
+    """Реєструє новий стенд у базі даних."""
     bench = models.Bench(**payload.model_dump())
     db.add(bench)
     db.commit()
@@ -97,6 +114,7 @@ def create_bench(db: Session, payload: schemas.BenchCreate) -> models.Bench:
 def update_bench(
     db: Session, bench: models.Bench, payload: schemas.BenchUpdate
 ) -> models.Bench:
+    """Оновлює метадані або стан стенда."""
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(bench, field, value)
     db.commit()
@@ -105,6 +123,7 @@ def update_bench(
 
 
 def delete_bench(db: Session, bench: models.Bench) -> None:
+    """Видаляє стенд (блокується СУБД через ON DELETE RESTRICT за наявності сесій)."""
     db.delete(bench)
     db.commit()
 
@@ -112,6 +131,7 @@ def delete_bench(db: Session, bench: models.Bench) -> None:
 def get_calibrations(
     db: Session, bench_id: int | None = None, skip: int = 0, limit: int = 100
 ) -> list[models.Calibration]:
+    """Повертає калібрування (опціонально відфільтровані за стендом)."""
     stmt = select(models.Calibration).order_by(models.Calibration.calibrated_at.desc())
     if bench_id is not None:
         stmt = stmt.where(models.Calibration.bench_id == bench_id)
@@ -120,12 +140,14 @@ def get_calibrations(
 
 
 def get_calibration(db: Session, calibration_id: int) -> models.Calibration | None:
+    """Шукає калібрування за ідентифікатором."""
     return db.get(models.Calibration, calibration_id)
 
 
 def create_calibration(
     db: Session, payload: schemas.CalibrationCreate
 ) -> models.Calibration:
+    """Зберігає новий набір калібрувальних коефіцієнтів для стенда."""
     data = payload.model_dump(exclude_none=True)
     calibration = models.Calibration(**data)
     db.add(calibration)
@@ -137,6 +159,7 @@ def create_calibration(
 def update_calibration(
     db: Session, calibration: models.Calibration, payload: schemas.CalibrationUpdate
 ) -> models.Calibration:
+    """Оновлює параметри існуючого калібрування."""
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(calibration, field, value)
     db.commit()
@@ -145,6 +168,7 @@ def update_calibration(
 
 
 def delete_calibration(db: Session, calibration: models.Calibration) -> None:
+    """Видаляє калібрування з БД."""
     db.delete(calibration)
     db.commit()
 
@@ -152,6 +176,7 @@ def delete_calibration(db: Session, calibration: models.Calibration) -> None:
 def get_sessions(
     db: Session, bench_id: int | None = None, skip: int = 0, limit: int = 100
 ) -> list[models.ExperimentSession]:
+    """Повертає список експериментальних сесій від новіших до старіших."""
     stmt = select(models.ExperimentSession).order_by(
         models.ExperimentSession.started_at.desc()
     )
@@ -162,12 +187,14 @@ def get_sessions(
 
 
 def get_session(db: Session, session_id: int) -> models.ExperimentSession | None:
+    """Шукає сесію експерименту за ідентифікатором."""
     return db.get(models.ExperimentSession, session_id)
 
 
 def create_session(
     db: Session, payload: schemas.ExperimentSessionCreate
 ) -> models.ExperimentSession:
+    """Створює нову експериментальну сесію."""
     data = payload.model_dump()
     if data.get("started_at") is None:
         data.pop("started_at", None)
@@ -183,6 +210,7 @@ def update_session(
     session_obj: models.ExperimentSession,
     payload: schemas.ExperimentSessionUpdate,
 ) -> models.ExperimentSession:
+    """Оновлює параметри або статус сесії експерименту."""
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(session_obj, field, value)
     db.commit()
@@ -191,6 +219,7 @@ def update_session(
 
 
 def delete_session(db: Session, session_obj: models.ExperimentSession) -> None:
+    """Видаляє сесію разом із залежною телеметрією (ON DELETE CASCADE)."""
     db.delete(session_obj)
     db.commit()
 
@@ -198,6 +227,7 @@ def delete_session(db: Session, session_obj: models.ExperimentSession) -> None:
 def get_imu_samples(
     db: Session, session_id: int, skip: int = 0, limit: int = 1000
 ) -> list[models.ImuSample]:
+    """Повертає відліки IMU сесії, впорядковані за міткою часу timestamp_us."""
     stmt = (
         select(models.ImuSample)
         .where(models.ImuSample.session_id == session_id)
@@ -211,6 +241,7 @@ def get_imu_samples(
 def create_imu_sample(
     db: Session, session_id: int, payload: schemas.ImuSampleCreate
 ) -> models.ImuSample:
+    """Зберігає одиничний відлік IMU для вказаної сесії."""
     sample = models.ImuSample(session_id=session_id, **payload.model_dump())
     db.add(sample)
     db.commit()
@@ -221,6 +252,7 @@ def create_imu_sample(
 def create_imu_samples_batch(
     db: Session, session_id: int, payloads: list[schemas.ImuSampleCreate]
 ) -> list[models.ImuSample]:
+    """Пакетно зберігає масив відліків IMU в межах однієї транзакції."""
     samples = [
         models.ImuSample(session_id=session_id, **item.model_dump())
         for item in payloads
@@ -235,6 +267,7 @@ def create_imu_samples_batch(
 def get_imu_sample(
     db: Session, session_id: int, sample_id: int
 ) -> models.ImuSample | None:
+    """Шукає конкретний відлік IMU у межах заданої сесії."""
     stmt = select(models.ImuSample).where(
         models.ImuSample.id == sample_id,
         models.ImuSample.session_id == session_id,
@@ -243,6 +276,7 @@ def get_imu_sample(
 
 
 def delete_imu_sample(db: Session, sample: models.ImuSample) -> None:
+    """Видаляє відлік IMU."""
     db.delete(sample)
     db.commit()
 
@@ -250,6 +284,7 @@ def delete_imu_sample(db: Session, sample: models.ImuSample) -> None:
 def get_encoder_events(
     db: Session, session_id: int, skip: int = 0, limit: int = 1000
 ) -> list[models.EncoderEvent]:
+    """Повертає події лінійного енкодера сесії в хронологічному порядку."""
     stmt = (
         select(models.EncoderEvent)
         .where(models.EncoderEvent.session_id == session_id)
@@ -263,6 +298,7 @@ def get_encoder_events(
 def create_encoder_event(
     db: Session, session_id: int, payload: schemas.EncoderEventCreate
 ) -> models.EncoderEvent:
+    """Зберігає одиничну подію енкодера для сесії."""
     event_obj = models.EncoderEvent(session_id=session_id, **payload.model_dump())
     db.add(event_obj)
     db.commit()
@@ -273,6 +309,7 @@ def create_encoder_event(
 def create_encoder_events_batch(
     db: Session, session_id: int, payloads: list[schemas.EncoderEventCreate]
 ) -> list[models.EncoderEvent]:
+    """Пакетно зберігає події енкодера в межах однієї транзакції."""
     events = [
         models.EncoderEvent(session_id=session_id, **item.model_dump())
         for item in payloads
@@ -287,6 +324,7 @@ def create_encoder_events_batch(
 def get_encoder_event(
     db: Session, session_id: int, event_id: int
 ) -> models.EncoderEvent | None:
+    """Шукає подію енкодера у межах заданої сесії."""
     stmt = select(models.EncoderEvent).where(
         models.EncoderEvent.id == event_id,
         models.EncoderEvent.session_id == session_id,
@@ -295,11 +333,13 @@ def get_encoder_event(
 
 
 def delete_encoder_event(db: Session, event_obj: models.EncoderEvent) -> None:
+    """Видаляє подію енкодера."""
     db.delete(event_obj)
     db.commit()
 
 
 def get_drift_analysis(db: Session, session_id: int) -> models.DriftAnalysis | None:
+    """Отримує результат аналізу дрейфу для вказаної сесії."""
     stmt = select(models.DriftAnalysis).where(
         models.DriftAnalysis.session_id == session_id
     )
@@ -309,6 +349,7 @@ def get_drift_analysis(db: Session, session_id: int) -> models.DriftAnalysis | N
 def create_drift_analysis(
     db: Session, session_id: int, payload: schemas.DriftAnalysisCreate
 ) -> models.DriftAnalysis:
+    """Зберігає обчислені показники дрейфу для сесії."""
     analysis = models.DriftAnalysis(session_id=session_id, **payload.model_dump())
     db.add(analysis)
     db.commit()
@@ -317,5 +358,6 @@ def create_drift_analysis(
 
 
 def delete_drift_analysis(db: Session, analysis: models.DriftAnalysis) -> None:
+    """Видаляє запис аналізу дрейфу."""
     db.delete(analysis)
     db.commit()

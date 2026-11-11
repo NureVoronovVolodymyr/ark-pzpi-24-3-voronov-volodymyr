@@ -1,3 +1,5 @@
+"""ORM-моделі бази даних системи Drift-Bench у третій нормальній формі (3NF)."""
+
 from datetime import datetime, timezone
 
 from sqlalchemy import (
@@ -16,10 +18,13 @@ from database import Base
 
 
 def utc_now() -> datetime:
+    """Повертає поточну часову мітку в UTC."""
     return datetime.now(timezone.utc)
 
 
 class Role(Base):
+    """Довідник ролей доступу користувачів (RBAC)."""
+
     __tablename__ = "roles"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -30,17 +35,25 @@ class Role(Base):
 
 
 class User(Base):
+    """Обліковий запис користувача системи з хешованим паролем і налаштуваннями локалі."""
+
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     role_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("roles.id", ondelete="RESTRICT"), nullable=False
     )
-    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    email: Mapped[str] = mapped_column(
+        String(255), unique=True, nullable=False, index=True
+    )
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
-    preferred_locale: Mapped[str] = mapped_column(String(10), nullable=False, default="uk")
-    preferred_units: Mapped[str] = mapped_column(String(10), nullable=False, default="SI")
+    preferred_locale: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="uk"
+    )
+    preferred_units: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="SI"
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
@@ -63,6 +76,8 @@ class User(Base):
 
 
 class AuthLog(Base):
+    """Журнал подій автентифікації для аудиту безпеки."""
+
     __tablename__ = "auth_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -79,6 +94,8 @@ class AuthLog(Base):
 
 
 class Bench(Base):
+    """Апаратний випробувальний стенд на базі ESP32, MPU-6050 та лінійного енкодера."""
+
     __tablename__ = "benches"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -106,6 +123,8 @@ class Bench(Base):
 
 
 class Calibration(Base):
+    """Параметри зміщень акселерометра, гіроскопа та масштабу енкодера для конкретного стенда."""
+
     __tablename__ = "calibrations"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -136,6 +155,8 @@ class Calibration(Base):
 
 
 class ExperimentSession(Base):
+    """Сеанс експериментального вимірювання дрейфу на вибраному стенді."""
+
     __tablename__ = "experiment_sessions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -153,11 +174,15 @@ class ExperimentSession(Base):
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
-    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="created")
 
     bench: Mapped["Bench"] = relationship("Bench", back_populates="experiment_sessions")
-    user: Mapped["User | None"] = relationship("User", back_populates="experiment_sessions")
+    user: Mapped["User | None"] = relationship(
+        "User", back_populates="experiment_sessions"
+    )
     calibration: Mapped["Calibration | None"] = relationship(
         "Calibration", back_populates="experiment_sessions"
     )
@@ -173,11 +198,16 @@ class ExperimentSession(Base):
 
 
 class ImuSample(Base):
+    """Сирий відлік інерційного сенсора MPU-6050 у системі одиниць СІ (м/с^2, рад/с)."""
+
     __tablename__ = "imu_samples"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     session_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("experiment_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer,
+        ForeignKey("experiment_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     timestamp_us: Mapped[int] = mapped_column(BigInteger, nullable=False)
     ax: Mapped[float] = mapped_column(Float, nullable=False)
@@ -194,11 +224,16 @@ class ImuSample(Base):
 
 
 class EncoderEvent(Base):
+    """Контрольна позначка лінійного енкодера або кінцевого вимикача (позиція в метрах)."""
+
     __tablename__ = "encoder_events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     session_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("experiment_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer,
+        ForeignKey("experiment_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     timestamp_us: Mapped[int] = mapped_column(BigInteger, nullable=False)
     position_m: Mapped[float] = mapped_column(Float, nullable=False)
@@ -210,6 +245,8 @@ class EncoderEvent(Base):
 
 
 class DriftAnalysis(Base):
+    """Підсумкові метрики похибки дрейфу (1-до-1 із сесією експерименту)."""
+
     __tablename__ = "drift_analyses"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
