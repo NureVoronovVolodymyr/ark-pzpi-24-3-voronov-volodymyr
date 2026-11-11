@@ -23,7 +23,10 @@ def main() -> None:
         print(f"Unknown command: {command}")
         sys.exit(1)
 
-    sys.exit(subprocess.call(commands[command], cwd=PROJECT_ROOT))
+    try:
+        sys.exit(subprocess.call(commands[command], cwd=PROJECT_ROOT))
+    except KeyboardInterrupt:
+        sys.exit(0)
 
 
 if __name__ == "__main__":
