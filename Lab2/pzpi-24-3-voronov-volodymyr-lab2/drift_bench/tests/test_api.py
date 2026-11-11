@@ -1,0 +1,275 @@
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from database import Base, create_db_engine, get_db
+from main import app
+
+
+@pytest.fixture()
+def client():
+    # StaticPool утримує єдине з'єднання для in-memory SQLite протягом тесту
+    test_engine = create_db_engine(
+        "sqlite:///:memory:",
+        poolclass=StaticPool,
+    )
+    TestingSessionLocal = sessionmaker(
+        autocommit=False, autoflush=False, bind=test_engine
+    )
+    Base.metadata.create_all(bind=test_engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=test_engine)
+    test_engine.dispose()
+
+
+def _create_base_fixtures(client: TestClient) -> dict[str, int]:
+    role_resp = client.post(
+        "/api/v1/roles",
+        json={"name": "researcher", "description": "Лабораторний дослідник"},
+    )
+    assert role_resp.status_code == 201
+    role_id = role_resp.json()["id"]
+
+    user_resp = client.post(
+        "/api/v1/users",
+        json={
+            "role_id": role_id,
+            "email": "d.melnyk@driftbench.ua",
+            "password": "StrongPassword123",
+            "full_name": "Дмитро Мельник",
+        },
+    )
+    assert user_resp.status_code == 201
+    user_id = user_resp.json()["id"]
+
+    bench_resp = client.post(
+        "/api/v1/benches",
+        json={
+            "serial_number": "DB-ESP32-TEST-01",
+            "name": "Тестовий стенд ESP32",
+            "firmware_version": "1.0.0",
+            "sampling_rate_hz": 200,
+            "status": "active",
+            "registered_by": user_id,
+        },
+    )
+    assert bench_resp.status_code == 201
+    bench_id = bench_resp.json()["id"]
+
+    cal_resp = client.post(
+        "/api/v1/calibrations",
+        json={
+            "bench_id": bench_id,
+            "accel_bias_x": 0.01,
+            "accel_bias_y": -0.02,
+            "accel_bias_z": 0.005,
+            "gyro_bias_x": 0.001,
+            "gyro_bias_y": -0.001,
+            "gyro_bias_z": 0.0002,
+            "encoder_ticks_per_meter": 1800.0,
+            "created_by": user_id,
+        },
+    )
+    assert cal_resp.status_code == 201
+    calibration_id = cal_resp.json()["id"]
+
+    session_resp = client.post(
+        "/api/v1/sessions",
+        json={
+            "bench_id": bench_id,
+            "user_id": user_id,
+            "calibration_id": calibration_id,
+            "title": "Перевірка дрейфу на 1 м",
+            "notes": "Рівномірний рух",
+            "status": "running",
+        },
+    )
+    assert session_resp.status_code == 201
+    session_id = session_resp.json()["id"]
+
+    return {
+        "role_id": role_id,
+        "user_id": user_id,
+        "bench_id": bench_id,
+        "calibration_id": calibration_id,
+        "session_id": session_id,
+    }
+
+
+def test_roles_and_users_crud(client: TestClient):
+    role_resp = client.post(
+        "/api/v1/roles",
+        json={"name": "sys_admin", "description": "Системний адміністратор"},
+    )
+    assert role_resp.status_code == 201
+    role_id = role_resp.json()["id"]
+
+    duplicate_role = client.post("/api/v1/roles", json={"name": "sys_admin"})
+    assert duplicate_role.status_code == 409
+
+    user_resp = client.post(
+        "/api/v1/users",
+        json={
+            "role_id": role_id,
+            "email": "i.savchenko@driftbench.ua",
+            "password": "AdminPassword2025",
+            "full_name": "Ірина Савченко",
+        },
+    )
+    assert user_resp.status_code == 201
+    user_data = user_resp.json()
+    assert "password_hash" not in user_data
+    assert user_data["preferred_locale"] == "uk"
+    assert user_data["preferred_units"] == "SI"
+
+    update_resp = client.put(
+        f"/api/v1/users/{user_data['id']}",
+        json={"full_name": "Ірина Савченко-Коваль", "is_active": False},
+    )
+    assert update_resp.status_code == 200
+    assert update_resp.json()["full_name"] == "Ірина Савченко-Коваль"
+    assert update_resp.json()["is_active"] is False
+
+    get_resp = client.get(f"/api/v1/users/{user_data['id']}")
+    assert get_resp.status_code == 200
+
+
+def test_telemetry_batch_and_drift_analysis(client: TestClient):
+    ids = _create_base_fixtures(client)
+    session_id = ids["session_id"]
+
+    imu_batch = [
+        {
+            "timestamp_us": 10000,
+            "ax": 0.12,
+            "ay": -0.01,
+            "az": 9.80,
+            "gx": 0.001,
+            "gy": 0.002,
+            "gz": -0.001,
+            "checksum_valid": True,
+        },
+        {
+            "timestamp_us": 20000,
+            "ax": 0.14,
+            "ay": 0.00,
+            "az": 9.81,
+            "gx": 0.000,
+            "gy": 0.001,
+            "gz": 0.000,
+            "checksum_valid": True,
+        },
+    ]
+    batch_resp = client.post(
+        f"/api/v1/sessions/{session_id}/imu-samples/batch", json=imu_batch
+    )
+    assert batch_resp.status_code == 201
+    assert len(batch_resp.json()) == 2
+
+    enc_batch = [
+        {"timestamp_us": 0, "position_m": 0.0, "event_type": "start_switch"},
+        {"timestamp_us": 20000, "position_m": 1.0, "event_type": "end_switch"},
+    ]
+    enc_resp = client.post(
+        f"/api/v1/sessions/{session_id}/encoder-events/batch", json=enc_batch
+    )
+    assert enc_resp.status_code == 201
+    assert len(enc_resp.json()) == 2
+
+    drift_resp = client.post(
+        f"/api/v1/sessions/{session_id}/drift-analysis",
+        json={"max_drift_m": 0.035, "rms_error_m": 0.014, "total_distance_m": 1.0},
+    )
+    assert drift_resp.status_code == 201
+
+    dup_drift = client.post(
+        f"/api/v1/sessions/{session_id}/drift-analysis",
+        json={"max_drift_m": 0.04, "rms_error_m": 0.02, "total_distance_m": 1.0},
+    )
+    assert dup_drift.status_code == 409
+
+    get_drift = client.get(f"/api/v1/sessions/{session_id}/drift-analysis")
+    assert get_drift.status_code == 200
+    assert get_drift.json()["max_drift_m"] == 0.035
+
+    del_drift = client.delete(f"/api/v1/sessions/{session_id}/drift-analysis")
+    assert del_drift.status_code == 204
+    assert client.get(f"/api/v1/sessions/{session_id}/drift-analysis").status_code == 404
+
+
+def test_gdpr_user_delete_sets_null_preserving_telemetry(client: TestClient):
+    ids = _create_base_fixtures(client)
+
+    log_resp = client.post(
+        "/api/v1/auth-logs",
+        json={
+            "user_id": ids["user_id"],
+            "event_type": "login_success",
+            "ip_address": "10.0.0.15",
+        },
+    )
+    assert log_resp.status_code == 201
+
+    del_user = client.delete(f"/api/v1/users/{ids['user_id']}")
+    assert del_user.status_code == 204
+
+    session_resp = client.get(f"/api/v1/sessions/{ids['session_id']}")
+    assert session_resp.status_code == 200
+    assert session_resp.json()["user_id"] is None
+
+    bench_resp = client.get(f"/api/v1/benches/{ids['bench_id']}")
+    assert bench_resp.status_code == 200
+    assert bench_resp.json()["registered_by"] is None
+
+    cal_resp = client.get(f"/api/v1/calibrations/{ids['calibration_id']}")
+    assert cal_resp.status_code == 200
+    assert cal_resp.json()["created_by"] is None
+
+    logs_resp = client.get("/api/v1/auth-logs")
+    assert logs_resp.status_code == 200
+    assert logs_resp.json()[0]["user_id"] is None
+
+
+def test_bench_delete_restricted_when_sessions_exist(client: TestClient):
+    ids = _create_base_fixtures(client)
+
+    del_bench = client.delete(f"/api/v1/benches/{ids['bench_id']}")
+    assert del_bench.status_code == 409
+
+    del_session = client.delete(f"/api/v1/sessions/{ids['session_id']}")
+    assert del_session.status_code == 204
+
+    del_bench_after = client.delete(f"/api/v1/benches/{ids['bench_id']}")
+    assert del_bench_after.status_code == 204
+
+
+def test_validation_and_not_found_errors(client: TestClient):
+    invalid_role = client.post("/api/v1/roles", json={"name": "unknown_role"})
+    assert invalid_role.status_code == 422
+
+    invalid_bench = client.post(
+        "/api/v1/benches",
+        json={
+            "serial_number": "DB-ERR-01",
+            "name": "Bad Rate Bench",
+            "firmware_version": "1.0",
+            "sampling_rate_hz": -50,
+            "status": "active",
+        },
+    )
+    assert invalid_bench.status_code == 422
+
+    assert client.get("/api/v1/users/9999").status_code == 404
+    assert client.get("/api/v1/sessions/9999/imu-samples").status_code == 404
