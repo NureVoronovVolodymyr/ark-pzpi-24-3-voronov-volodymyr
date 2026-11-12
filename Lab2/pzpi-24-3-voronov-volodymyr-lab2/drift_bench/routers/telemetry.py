@@ -1,3 +1,5 @@
+"""Маршрути REST API для завантаження телеметрії IMU, подій енкодера та аналізу дрейфу."""
+
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -10,7 +12,15 @@ router = APIRouter(prefix="/sessions/{session_id}", tags=["Telemetry & Drift Ana
 
 
 def _ensure_session_exists(db: Session, session_id: int) -> None:
-    if crud.get_session(db, session_id) is None:
+    """Перевіряє існування батьківської сесії перед операціями з телеметрією."""
+    try:
+        session_obj = crud.get_session(db, session_id)
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Database error while verifying session",
+        )
+    if session_obj is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Session with id={session_id} not found",
@@ -24,6 +34,7 @@ def list_imu_samples(
     limit: int = 1000,
     db: Session = Depends(get_db),
 ):
+    """Повертає часовий ряд відліків IMU для вибраної сесії."""
     _ensure_session_exists(db, session_id)
     try:
         return crud.get_imu_samples(db, session_id=session_id, skip=skip, limit=limit)
@@ -44,6 +55,7 @@ def create_imu_sample(
     payload: schemas.ImuSampleCreate,
     db: Session = Depends(get_db),
 ):
+    """Додає одиничний відлік акселерометра та гіроскопа до сесії."""
     _ensure_session_exists(db, session_id)
     try:
         return crud.create_imu_sample(db, session_id=session_id, payload=payload)
@@ -65,6 +77,7 @@ def create_imu_samples_batch(
     payloads: list[schemas.ImuSampleCreate],
     db: Session = Depends(get_db),
 ):
+    """Пакетно приймає буфер відліків IMU від контролера ESP32."""
     _ensure_session_exists(db, session_id)
     if not payloads:
         raise HTTPException(
@@ -83,14 +96,19 @@ def create_imu_samples_batch(
         )
 
 
-@router.delete(
-    "/imu-samples/{sample_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/imu-samples/{sample_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_imu_sample(
     session_id: int, sample_id: int, db: Session = Depends(get_db)
 ):
+    """Видаляє окремий відлік IMU у межах сесії."""
     _ensure_session_exists(db, session_id)
-    sample = crud.get_imu_sample(db, session_id=session_id, sample_id=sample_id)
+    try:
+        sample = crud.get_imu_sample(db, session_id=session_id, sample_id=sample_id)
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Database error while fetching IMU sample",
+        )
     if sample is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -114,6 +132,7 @@ def list_encoder_events(
     limit: int = 1000,
     db: Session = Depends(get_db),
 ):
+    """Повертає список контрольних позначок лінійного енкодера для сесії."""
     _ensure_session_exists(db, session_id)
     try:
         return crud.get_encoder_events(
@@ -136,6 +155,7 @@ def create_encoder_event(
     payload: schemas.EncoderEventCreate,
     db: Session = Depends(get_db),
 ):
+    """Додає одиничну подію енкодера або кінцевого вимикача."""
     _ensure_session_exists(db, session_id)
     try:
         return crud.create_encoder_event(db, session_id=session_id, payload=payload)
@@ -157,6 +177,7 @@ def create_encoder_events_batch(
     payloads: list[schemas.EncoderEventCreate],
     db: Session = Depends(get_db),
 ):
+    """Пакетно зберігає масив подій енкодера для сесії."""
     _ensure_session_exists(db, session_id)
     if not payloads:
         raise HTTPException(
@@ -175,14 +196,21 @@ def create_encoder_events_batch(
         )
 
 
-@router.delete(
-    "/encoder-events/{event_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/encoder-events/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_encoder_event(
     session_id: int, event_id: int, db: Session = Depends(get_db)
 ):
+    """Видаляє окрему подію енкодера у межах сесії."""
     _ensure_session_exists(db, session_id)
-    event_obj = crud.get_encoder_event(db, session_id=session_id, event_id=event_id)
+    try:
+        event_obj = crud.get_encoder_event(
+            db, session_id=session_id, event_id=event_id
+        )
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Database error while fetching encoder event",
+        )
     if event_obj is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -201,8 +229,15 @@ def delete_encoder_event(
 
 @router.get("/drift-analysis", response_model=schemas.DriftAnalysisRead)
 def get_drift_analysis(session_id: int, db: Session = Depends(get_db)):
+    """Повертає збережений результат аналізу дрейфу для сесії."""
     _ensure_session_exists(db, session_id)
-    analysis = crud.get_drift_analysis(db, session_id=session_id)
+    try:
+        analysis = crud.get_drift_analysis(db, session_id=session_id)
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Database error while fetching drift analysis",
+        )
     if analysis is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -221,6 +256,7 @@ def create_drift_analysis(
     payload: schemas.DriftAnalysisCreate,
     db: Session = Depends(get_db),
 ):
+    """Зберігає підсумковий аналіз дрейфу (допускається один запис на сесію)."""
     _ensure_session_exists(db, session_id)
     try:
         return crud.create_drift_analysis(db, session_id=session_id, payload=payload)
@@ -240,8 +276,15 @@ def create_drift_analysis(
 
 @router.delete("/drift-analysis", status_code=status.HTTP_204_NO_CONTENT)
 def delete_drift_analysis(session_id: int, db: Session = Depends(get_db)):
+    """Видаляє результат аналізу дрейфу для можливості повторного перерахунку."""
     _ensure_session_exists(db, session_id)
-    analysis = crud.get_drift_analysis(db, session_id=session_id)
+    try:
+        analysis = crud.get_drift_analysis(db, session_id=session_id)
+    except SQLAlchemyError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Database error while fetching drift analysis",
+        )
     if analysis is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
