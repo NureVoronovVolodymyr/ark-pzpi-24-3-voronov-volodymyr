@@ -1,3 +1,5 @@
+"""Автоматичні інтеграційні тести REST API та обмежень цілісності БД Drift-Bench."""
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
@@ -253,6 +255,55 @@ def test_bench_delete_restricted_when_sessions_exist(client: TestClient):
 
     del_bench_after = client.delete(f"/api/v1/benches/{ids['bench_id']}")
     assert del_bench_after.status_code == 204
+
+
+def test_update_session_rejects_calibration_from_other_bench(client: TestClient):
+    ids = _create_base_fixtures(client)
+
+    other_bench_resp = client.post(
+        "/api/v1/benches",
+        json={
+            "serial_number": "DB-ESP32-TEST-02",
+            "name": "Другий стенд ESP32",
+            "firmware_version": "1.1.0",
+            "sampling_rate_hz": 100,
+            "status": "active",
+            "registered_by": ids["user_id"],
+        },
+    )
+    assert other_bench_resp.status_code == 201
+    other_bench_id = other_bench_resp.json()["id"]
+
+    other_cal_resp = client.post(
+        "/api/v1/calibrations",
+        json={
+            "bench_id": other_bench_id,
+            "accel_bias_x": 0.02,
+            "accel_bias_y": 0.01,
+            "accel_bias_z": -0.01,
+            "gyro_bias_x": 0.0,
+            "gyro_bias_y": 0.0,
+            "gyro_bias_z": 0.0,
+            "encoder_ticks_per_meter": 2000.0,
+            "created_by": ids["user_id"],
+        },
+    )
+    assert other_cal_resp.status_code == 201
+    other_cal_id = other_cal_resp.json()["id"]
+
+    # Спроба прив'язати калібрування від іншого стенда до поточної сесії
+    mismatch_cal_resp = client.put(
+        f"/api/v1/sessions/{ids['session_id']}",
+        json={"calibration_id": other_cal_id},
+    )
+    assert mismatch_cal_resp.status_code == 400
+
+    # Спроба змінити стенд сесії, залишивши старе калібрування попереднього стенда
+    mismatch_bench_resp = client.put(
+        f"/api/v1/sessions/{ids['session_id']}",
+        json={"bench_id": other_bench_id},
+    )
+    assert mismatch_bench_resp.status_code == 400
 
 
 def test_validation_and_not_found_errors(client: TestClient):
