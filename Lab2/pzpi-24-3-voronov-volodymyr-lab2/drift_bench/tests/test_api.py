@@ -1,10 +1,14 @@
 """Автоматичні інтеграційні тести REST API та обмежень цілісності БД Drift-Bench."""
 
+from unittest.mock import Mock
+
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import crud
 from database import Base, create_db_engine, get_db
 from main import app
 
@@ -110,16 +114,38 @@ def _create_base_fixtures(client: TestClient) -> dict[str, int]:
     }
 
 
+def test_sqlalchemy_errors_use_global_localized_handler(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        crud,
+        "get_roles",
+        Mock(side_effect=SQLAlchemyError("database details")),
+    )
+    response = client.get("/api/v1/roles", headers={"Accept-Language": "uk"})
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Помилка бази даних"}
+
+
 def test_roles_and_users_crud(client: TestClient):
     role_resp = client.post(
         "/api/v1/roles",
         json={"name": "sys_admin", "description": "Системний адміністратор"},
     )
     assert role_resp.status_code == 201
+    assert role_resp.json()["name"] == "sys_admin"
     role_id = role_resp.json()["id"]
 
     duplicate_role = client.post("/api/v1/roles", json={"name": "sys_admin"})
     assert duplicate_role.status_code == 409
+    localized_duplicate_role = client.post(
+        "/api/v1/roles",
+        json={"name": "sys_admin"},
+        headers={"Accept-Language": "uk-UA,uk;q=0.9"},
+    )
+    assert localized_duplicate_role.status_code == 409
+    assert localized_duplicate_role.json() == {"detail": "Роль «sys_admin» вже існує"}
 
     user_resp = client.post(
         "/api/v1/users",

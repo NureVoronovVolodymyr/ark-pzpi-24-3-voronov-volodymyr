@@ -14,6 +14,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from constants import (
+    DEFAULT_BENCH_STATUS,
+    DEFAULT_LOCALE,
+    DEFAULT_SESSION_STATUS,
+    DEFAULT_UNITS,
+)
 from database import Base
 
 
@@ -49,10 +55,10 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     preferred_locale: Mapped[str] = mapped_column(
-        String(10), nullable=False, default="uk"
+        String(10), nullable=False, default=DEFAULT_LOCALE
     )
     preferred_units: Mapped[str] = mapped_column(
-        String(10), nullable=False, default="SI"
+        String(10), nullable=False, default=DEFAULT_UNITS
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -103,7 +109,9 @@ class Bench(Base):
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     firmware_version: Mapped[str] = mapped_column(String(50), nullable=False)
     sampling_rate_hz: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="offline")
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=DEFAULT_BENCH_STATUS.value
+    )
     registered_by: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -177,7 +185,9 @@ class ExperimentSession(Base):
     ended_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="created")
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=DEFAULT_SESSION_STATUS.value
+    )
 
     bench: Mapped["Bench"] = relationship("Bench", back_populates="experiment_sessions")
     user: Mapped["User | None"] = relationship(

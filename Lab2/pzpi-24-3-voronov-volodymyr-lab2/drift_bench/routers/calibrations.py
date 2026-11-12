@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy.exc import SQLAlchemyError
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 import crud
 import schemas
 from database import get_db
+from utils.messages import get_message
 
 router = APIRouter(prefix="/calibrations", tags=["Calibrations"])
 
@@ -16,25 +16,25 @@ def list_calibrations(
     limit: int = 100,
     db: Session = Depends(get_db),
 ):
-    try:
-        return crud.get_calibrations(db, bench_id=bench_id, skip=skip, limit=limit)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch calibrations",
-        )
+    return crud.get_calibrations(db, bench_id=bench_id, skip=skip, limit=limit)
 
 
 @router.post(
     "", response_model=schemas.CalibrationRead, status_code=status.HTTP_201_CREATED
 )
 def create_calibration(
-    payload: schemas.CalibrationCreate, db: Session = Depends(get_db)
+    payload: schemas.CalibrationCreate,
+    request: Request,
+    db: Session = Depends(get_db),
 ):
     if crud.get_bench(db, payload.bench_id) is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Bench with id={payload.bench_id} does not exist",
+            detail=get_message(
+                "bench_does_not_exist",
+                request.headers.get("accept-language"),
+                id=payload.bench_id,
+            ),
         )
     if (
         payload.created_by is not None
@@ -42,25 +42,28 @@ def create_calibration(
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"User with id={payload.created_by} does not exist",
+            detail=get_message(
+                "user_does_not_exist",
+                request.headers.get("accept-language"),
+                id=payload.created_by,
+            ),
         )
-    try:
-        return crud.create_calibration(db, payload)
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while creating calibration",
-        )
+    return crud.create_calibration(db, payload)
 
 
 @router.get("/{calibration_id}", response_model=schemas.CalibrationRead)
-def get_calibration(calibration_id: int, db: Session = Depends(get_db)):
+def get_calibration(
+    calibration_id: int, request: Request, db: Session = Depends(get_db)
+):
     calibration = crud.get_calibration(db, calibration_id)
     if calibration is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Calibration with id={calibration_id} not found",
+            detail=get_message(
+                "calibration_not_found",
+                request.headers.get("accept-language"),
+                id=calibration_id,
+            ),
         )
     return calibration
 
@@ -69,13 +72,18 @@ def get_calibration(calibration_id: int, db: Session = Depends(get_db)):
 def update_calibration(
     calibration_id: int,
     payload: schemas.CalibrationUpdate,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     calibration = crud.get_calibration(db, calibration_id)
     if calibration is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Calibration with id={calibration_id} not found",
+            detail=get_message(
+                "calibration_not_found",
+                request.headers.get("accept-language"),
+                id=calibration_id,
+            ),
         )
     if (
         payload.created_by is not None
@@ -83,32 +91,28 @@ def update_calibration(
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"User with id={payload.created_by} does not exist",
+            detail=get_message(
+                "user_does_not_exist",
+                request.headers.get("accept-language"),
+                id=payload.created_by,
+            ),
         )
-    try:
-        return crud.update_calibration(db, calibration, payload)
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while updating calibration",
-        )
+    return crud.update_calibration(db, calibration, payload)
 
 
 @router.delete("/{calibration_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_calibration(calibration_id: int, db: Session = Depends(get_db)):
+def delete_calibration(
+    calibration_id: int, request: Request, db: Session = Depends(get_db)
+):
     calibration = crud.get_calibration(db, calibration_id)
     if calibration is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Calibration with id={calibration_id} not found",
+            detail=get_message(
+                "calibration_not_found",
+                request.headers.get("accept-language"),
+                id=calibration_id,
+            ),
         )
-    try:
-        crud.delete_calibration(db, calibration)
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while deleting calibration",
-        )
+    crud.delete_calibration(db, calibration)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

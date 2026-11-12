@@ -1,0 +1,69 @@
+from constants import DEFAULT_ERROR_LOCALE
+
+ERROR_MESSAGES = {
+    "en": {
+        "database_error": "Database error",
+        "role_already_exists": "Role '{name}' already exists",
+        "role_does_not_exist": "Role with id={id} does not exist",
+        "user_does_not_exist": "User with id={id} does not exist",
+        "user_not_found": "User with id={id} not found",
+        "user_email_exists": "User with this email already exists",
+        "user_email_in_use": "Email already in use by another user",
+        "bench_serial_exists": "Bench with this serial number already exists",
+        "bench_serial_in_use": "Serial number already in use by another bench",
+        "bench_cannot_delete": "Cannot delete bench with existing experiment sessions",
+        "bench_does_not_exist": "Bench with id={id} does not exist",
+        "bench_not_found": "Bench with id={id} not found",
+        "calibration_not_found": "Calibration with id={id} not found",
+        "calibration_does_not_exist": "Calibration with id={id} does not exist",
+        "calibration_wrong_bench": "Calibration does not belong to the specified bench",
+        "session_not_found": "Session with id={id} not found",
+        "batch_empty_imu": "Batch payload must contain at least one IMU sample",
+        "batch_empty_encoder": "Batch payload must contain at least one encoder event",
+        "imu_sample_not_found": "IMU sample with id={id} not found in session {session_id}",
+        "encoder_event_not_found": "Encoder event with id={id} not found in session {session_id}",
+        "drift_analysis_not_found": "Drift analysis for session {session_id} not found",
+        "drift_analysis_exists": "Drift analysis already exists for session {session_id}",
+    },
+    "uk": {
+        "database_error": "Помилка бази даних",
+        "role_already_exists": "Роль «{name}» вже існує",
+        "role_does_not_exist": "Роль з id={id} не існує",
+        "user_does_not_exist": "Користувач з id={id} не існує",
+        "user_not_found": "Користувача з id={id} не знайдено",
+        "user_email_exists": "Користувач із цією електронною адресою вже існує",
+        "user_email_in_use": "Електронна адреса вже використовується іншим користувачем",
+        "bench_serial_exists": "Стенд із цим серійним номером вже існує",
+        "bench_serial_in_use": "Серійний номер вже використовується іншим стендом",
+        "bench_cannot_delete": "Неможливо видалити стенд із наявними експериментальними сесіями",
+        "bench_does_not_exist": "Стенд з id={id} не існує",
+        "bench_not_found": "Стенд з id={id} не знайдено",
+        "calibration_not_found": "Калібрування з id={id} не знайдено",
+        "calibration_does_not_exist": "Калібрування з id={id} не існує",
+        "calibration_wrong_bench": "Калібрування не належить зазначеному стенду",
+        "session_not_found": "Сесію з id={id} не знайдено",
+        "batch_empty_imu": "Пакет має містити принаймні один відлік IMU",
+        "batch_empty_encoder": "Пакет має містити принаймні одну подію енкодера",
+        "imu_sample_not_found": "Відлік IMU з id={id} не знайдено в сесії {session_id}",
+        "encoder_event_not_found": "Подію енкодера з id={id} не знайдено в сесії {session_id}",
+        "drift_analysis_not_found": "Аналіз дрейфу для сесії {session_id} не знайдено",
+        "drift_analysis_exists": "Аналіз дрейфу для сесії {session_id} вже існує",
+    },
+}
+
+
+def get_message(
+    key: str, accept_language: str | None = None, **parameters: object
+) -> str:
+    """Return a localized API error message based on the Accept-Language header."""
+    locale = None
+    if accept_language:
+        for language in accept_language.split(","):
+            candidate = language.split(";", maxsplit=1)[0].strip().lower()
+            candidate = candidate.split("-", maxsplit=1)[0]
+            if candidate in ERROR_MESSAGES:
+                locale = candidate
+                break
+
+    locale = locale or DEFAULT_ERROR_LOCALE
+    return ERROR_MESSAGES[locale][key].format(**parameters)

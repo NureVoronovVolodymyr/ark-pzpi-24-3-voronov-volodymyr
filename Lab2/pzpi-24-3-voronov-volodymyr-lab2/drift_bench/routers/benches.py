@@ -1,12 +1,13 @@
 """Маршрути REST API для управління випробувальними стендами."""
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import crud
 import schemas
 from database import get_db
+from utils.messages import get_message
 
 router = APIRouter(prefix="/benches", tags=["Benches"])
 
@@ -14,30 +15,26 @@ router = APIRouter(prefix="/benches", tags=["Benches"])
 @router.get("", response_model=list[schemas.BenchRead])
 def list_benches(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     """Повертає перелік зареєстрованих апаратних стендів."""
-    try:
-        return crud.get_benches(db, skip=skip, limit=limit)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch benches",
-        )
+    return crud.get_benches(db, skip=skip, limit=limit)
 
 
 @router.post("", response_model=schemas.BenchRead, status_code=status.HTTP_201_CREATED)
-def create_bench(payload: schemas.BenchCreate, db: Session = Depends(get_db)):
+def create_bench(
+    payload: schemas.BenchCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+):
     """Реєструє новий стенд із перевіркою унікальності серійного номера."""
     if payload.registered_by is not None:
-        try:
-            owner = crud.get_user(db, payload.registered_by)
-        except SQLAlchemyError:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Database error while verifying user",
-            )
+        owner = crud.get_user(db, payload.registered_by)
         if owner is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"User with id={payload.registered_by} does not exist",
+                detail=get_message(
+                    "user_does_not_exist",
+                    request.headers.get("accept-language"),
+                    id=payload.registered_by,
+                ),
             )
     try:
         return crud.create_bench(db, payload)
@@ -45,60 +42,59 @@ def create_bench(payload: schemas.BenchCreate, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Bench with this serial number already exists",
-        )
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while creating bench",
+            detail=get_message(
+                "bench_serial_exists", request.headers.get("accept-language")
+            ),
         )
 
 
 @router.get("/{bench_id}", response_model=schemas.BenchRead)
-def get_bench(bench_id: int, db: Session = Depends(get_db)):
+def get_bench(bench_id: int, request: Request, db: Session = Depends(get_db)):
     """Повертає характеристики стенда за ідентифікатором."""
-    try:
-        bench = crud.get_bench(db, bench_id)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while fetching bench",
-        )
+    bench = crud.get_bench(db, bench_id)
     if bench is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Bench with id={bench_id} not found",
+            detail=get_message(
+                "bench_not_found",
+                request.headers.get("accept-language"),
+                id=bench_id,
+            ),
         )
     return bench
 
 
 @router.put("/{bench_id}", response_model=schemas.BenchRead)
 def update_bench(
-    bench_id: int, payload: schemas.BenchUpdate, db: Session = Depends(get_db)
+    bench_id: int,
+    payload: schemas.BenchUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
 ):
     """Оновлює інформацію про стенд та перевіряє існування пов'язаного користувача."""
-    try:
-        bench = crud.get_bench(db, bench_id)
-        owner_exists = (
-            True
-            if payload.registered_by is None
-            else crud.get_user(db, payload.registered_by) is not None
-        )
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while validating bench update",
-        )
+    bench = crud.get_bench(db, bench_id)
+    owner_exists = (
+        True
+        if payload.registered_by is None
+        else crud.get_user(db, payload.registered_by) is not None
+    )
     if bench is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Bench with id={bench_id} not found",
+            detail=get_message(
+                "bench_not_found",
+                request.headers.get("accept-language"),
+                id=bench_id,
+            ),
         )
     if not owner_exists:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"User with id={payload.registered_by} does not exist",
+            detail=get_message(
+                "user_does_not_exist",
+                request.headers.get("accept-language"),
+                id=payload.registered_by,
+            ),
         )
     try:
         return crud.update_bench(db, bench, payload)
@@ -106,30 +102,24 @@ def update_bench(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Serial number already in use by another bench",
-        )
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while updating bench",
+            detail=get_message(
+                "bench_serial_in_use", request.headers.get("accept-language")
+            ),
         )
 
 
 @router.delete("/{bench_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_bench(bench_id: int, db: Session = Depends(get_db)):
+def delete_bench(bench_id: int, request: Request, db: Session = Depends(get_db)):
     """Видаляє стенд; повертає 409 Conflict, якщо на ньому є збережені експерименти."""
-    try:
-        bench = crud.get_bench(db, bench_id)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while fetching bench",
-        )
+    bench = crud.get_bench(db, bench_id)
     if bench is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Bench with id={bench_id} not found",
+            detail=get_message(
+                "bench_not_found",
+                request.headers.get("accept-language"),
+                id=bench_id,
+            ),
         )
     try:
         crud.delete_bench(db, bench)
@@ -138,11 +128,7 @@ def delete_bench(bench_id: int, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Cannot delete bench with existing experiment sessions",
-        )
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while deleting bench",
+            detail=get_message(
+                "bench_cannot_delete", request.headers.get("accept-language")
+            ),
         )

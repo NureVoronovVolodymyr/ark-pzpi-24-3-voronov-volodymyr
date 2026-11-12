@@ -1,12 +1,12 @@
 """Маршрути REST API для управління експериментальними сесіями."""
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy.exc import SQLAlchemyError
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 import crud
 import schemas
 from database import get_db
+from utils.messages import get_message
 
 router = APIRouter(prefix="/sessions", tags=["Experiment Sessions"])
 
@@ -19,13 +19,7 @@ def list_sessions(
     db: Session = Depends(get_db),
 ):
     """Повертає перелік експериментальних сесій із опціональним фільтром за стендом."""
-    try:
-        return crud.get_sessions(db, bench_id=bench_id, skip=skip, limit=limit)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch experiment sessions",
-        )
+    return crud.get_sessions(db, bench_id=bench_id, skip=skip, limit=limit)
 
 
 @router.post(
@@ -34,72 +28,76 @@ def list_sessions(
     status_code=status.HTTP_201_CREATED,
 )
 def create_session(
-    payload: schemas.ExperimentSessionCreate, db: Session = Depends(get_db)
+    payload: schemas.ExperimentSessionCreate,
+    request: Request,
+    db: Session = Depends(get_db),
 ):
     """Створює експериментальну сесію з перевіркою узгодженості стенда та калібрування."""
-    try:
-        bench = crud.get_bench(db, payload.bench_id)
-        user_exists = (
-            True
-            if payload.user_id is None
-            else crud.get_user(db, payload.user_id) is not None
-        )
-        calibration = (
-            crud.get_calibration(db, payload.calibration_id)
-            if payload.calibration_id is not None
-            else None
-        )
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while validating session references",
-        )
+    bench = crud.get_bench(db, payload.bench_id)
+    user_exists = (
+        True
+        if payload.user_id is None
+        else crud.get_user(db, payload.user_id) is not None
+    )
+    calibration = (
+        crud.get_calibration(db, payload.calibration_id)
+        if payload.calibration_id is not None
+        else None
+    )
 
     if bench is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Bench with id={payload.bench_id} does not exist",
+            detail=get_message(
+                "bench_does_not_exist",
+                request.headers.get("accept-language"),
+                id=payload.bench_id,
+            ),
         )
     if not user_exists:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"User with id={payload.user_id} does not exist",
+            detail=get_message(
+                "user_does_not_exist",
+                request.headers.get("accept-language"),
+                id=payload.user_id,
+            ),
         )
     if payload.calibration_id is not None:
         if calibration is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Calibration with id={payload.calibration_id} does not exist",
+                detail=get_message(
+                    "calibration_does_not_exist",
+                    request.headers.get("accept-language"),
+                    id=payload.calibration_id,
+                ),
             )
         if calibration.bench_id != payload.bench_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Calibration does not belong to the specified bench",
+                detail=get_message(
+                    "calibration_wrong_bench",
+                    request.headers.get("accept-language"),
+                ),
             )
-    try:
-        return crud.create_session(db, payload)
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while creating session",
-        )
+    return crud.create_session(db, payload)
 
 
 @router.get("/{session_id}", response_model=schemas.ExperimentSessionRead)
-def get_session(session_id: int, db: Session = Depends(get_db)):
+def get_session(
+    session_id: int, request: Request, db: Session = Depends(get_db)
+):
     """Повертає дані експериментальної сесії за ідентифікатором."""
-    try:
-        session_obj = crud.get_session(db, session_id)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while fetching session",
-        )
+    session_obj = crud.get_session(db, session_id)
     if session_obj is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Session with id={session_id} not found",
+            detail=get_message(
+                "session_not_found",
+                request.headers.get("accept-language"),
+                id=session_id,
+            ),
         )
     return session_obj
 
@@ -108,20 +106,19 @@ def get_session(session_id: int, db: Session = Depends(get_db)):
 def update_session(
     session_id: int,
     payload: schemas.ExperimentSessionUpdate,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Оновлює сесію та гарантує, що результуюче калібрування належить результуючому стенду."""
-    try:
-        session_obj = crud.get_session(db, session_id)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while fetching session",
-        )
+    session_obj = crud.get_session(db, session_id)
     if session_obj is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Session with id={session_id} not found",
+            detail=get_message(
+                "session_not_found",
+                request.headers.get("accept-language"),
+                id=session_id,
+            ),
         )
 
     # Визначаємо результуючі bench_id та calibration_id з урахуванням явно переданих полів
@@ -137,81 +134,72 @@ def update_session(
         else session_obj.calibration_id
     )
 
-    try:
-        bench_exists = (
-            True
-            if payload.bench_id is None
-            else crud.get_bench(db, payload.bench_id) is not None
-        )
-        user_exists = (
-            True
-            if payload.user_id is None
-            else crud.get_user(db, payload.user_id) is not None
-        )
-        target_calibration = (
-            crud.get_calibration(db, target_calibration_id)
-            if target_calibration_id is not None
-            else None
-        )
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while validating session update",
-        )
+    bench_exists = (
+        True if payload.bench_id is None else crud.get_bench(db, payload.bench_id) is not None
+    )
+    user_exists = (
+        True if payload.user_id is None else crud.get_user(db, payload.user_id) is not None
+    )
+    target_calibration = (
+        crud.get_calibration(db, target_calibration_id)
+        if target_calibration_id is not None
+        else None
+    )
 
     if not bench_exists:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Bench with id={payload.bench_id} does not exist",
+            detail=get_message(
+                "bench_does_not_exist",
+                request.headers.get("accept-language"),
+                id=payload.bench_id,
+            ),
         )
     if not user_exists:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"User with id={payload.user_id} does not exist",
+            detail=get_message(
+                "user_does_not_exist",
+                request.headers.get("accept-language"),
+                id=payload.user_id,
+            ),
         )
     if target_calibration_id is not None:
         if target_calibration is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Calibration with id={target_calibration_id} does not exist",
+                detail=get_message(
+                    "calibration_does_not_exist",
+                    request.headers.get("accept-language"),
+                    id=target_calibration_id,
+                ),
             )
         if target_calibration.bench_id != target_bench_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Calibration does not belong to the specified bench",
+                detail=get_message(
+                    "calibration_wrong_bench",
+                    request.headers.get("accept-language"),
+                ),
             )
 
-    try:
-        return crud.update_session(db, session_obj, payload)
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while updating session",
-        )
+    return crud.update_session(db, session_obj, payload)
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_session(session_id: int, db: Session = Depends(get_db)):
+def delete_session(
+    session_id: int, request: Request, db: Session = Depends(get_db)
+):
     """Видаляє сесію експерименту разом із її телеметрією та аналізом дрейфу."""
-    try:
-        session_obj = crud.get_session(db, session_id)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while fetching session",
-        )
+    session_obj = crud.get_session(db, session_id)
     if session_obj is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Session with id={session_id} not found",
+            detail=get_message(
+                "session_not_found",
+                request.headers.get("accept-language"),
+                id=session_id,
+            ),
         )
-    try:
-        crud.delete_session(db, session_obj)
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while deleting session",
-        )
+    crud.delete_session(db, session_obj)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

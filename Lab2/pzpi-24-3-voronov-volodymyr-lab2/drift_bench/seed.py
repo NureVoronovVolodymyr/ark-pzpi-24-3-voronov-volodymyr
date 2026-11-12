@@ -2,6 +2,14 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
+from constants import (
+    DEFAULT_LOCALE,
+    DEFAULT_UNITS,
+    BenchStatus,
+    EncoderEventType,
+    RoleName,
+    SessionStatus,
+)
 import models
 from database import Base, SessionLocal, engine
 from utils.security import hash_password
@@ -11,14 +19,15 @@ def seed_database() -> None:
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
-        role_definitions = [
-            ("researcher", "Проведення експериментів та аналіз дрейфу IMU"),
-            ("business_admin", "Управління дослідницькими стендами та звітами"),
-            ("security_admin", "Аудит журналів доступу та відповідність GDPR"),
-            ("sys_admin", "Повне адміністрування інфраструктури та БД"),
-        ]
+        role_descriptions = {
+            RoleName.RESEARCHER: "Проведення експериментів та аналіз дрейфу IMU",
+            RoleName.BUSINESS_ADMIN: "Управління дослідницькими стендами та звітами",
+            RoleName.SECURITY_ADMIN: "Аудит журналів доступу та відповідність GDPR",
+            RoleName.SYS_ADMIN: "Повне адміністрування інфраструктури та БД",
+        }
         role_map: dict[str, models.Role] = {}
-        for name, description in role_definitions:
+        for role_name, description in role_descriptions.items():
+            name = role_name.value
             role = db.scalars(select(models.Role).where(models.Role.name == name)).first()
             if role is None:
                 role = models.Role(name=name, description=description)
@@ -31,12 +40,12 @@ def seed_database() -> None:
         ).first()
         if researcher is None:
             researcher = models.User(
-                role_id=role_map["researcher"].id,
+                role_id=role_map[RoleName.RESEARCHER.value].id,
                 email="o.kovalenko@driftbench.ua",
                 password_hash=hash_password("BenchResearch2025!"),
                 full_name="Олександр Коваленко",
-                preferred_locale="uk",
-                preferred_units="SI",
+                preferred_locale=DEFAULT_LOCALE,
+                preferred_units=DEFAULT_UNITS,
                 is_active=True,
             )
             db.add(researcher)
@@ -47,12 +56,12 @@ def seed_database() -> None:
         ).first()
         if sec_admin is None:
             sec_admin = models.User(
-                role_id=role_map["security_admin"].id,
+                role_id=role_map[RoleName.SECURITY_ADMIN.value].id,
                 email="m.bondar@driftbench.ua",
                 password_hash=hash_password("SecAuditPass2025!"),
                 full_name="Марія Бондар",
-                preferred_locale="uk",
-                preferred_units="SI",
+                preferred_locale=DEFAULT_LOCALE,
+                preferred_units=DEFAULT_UNITS,
                 is_active=True,
             )
             db.add(sec_admin)
@@ -67,7 +76,7 @@ def seed_database() -> None:
                 name="Лінійний стенд MPU-6050 №1",
                 firmware_version="v1.2.4",
                 sampling_rate_hz=100,
-                status="active",
+                status=BenchStatus.ACTIVE.value,
                 registered_by=researcher.id,
             )
             db.add(bench)
@@ -107,7 +116,7 @@ def seed_database() -> None:
                 notes="Температура в лабораторії 22 C, частота 100 Гц.",
                 started_at=now - timedelta(minutes=2),
                 ended_at=now - timedelta(minutes=1),
-                status="completed",
+                status=SessionStatus.COMPLETED.value,
             )
             db.add(session_obj)
             db.flush()
@@ -134,19 +143,19 @@ def seed_database() -> None:
                         session_id=session_obj.id,
                         timestamp_us=0,
                         position_m=0.0,
-                        event_type="start_switch",
+                        event_type=EncoderEventType.START_SWITCH.value,
                     ),
                     models.EncoderEvent(
                         session_id=session_obj.id,
                         timestamp_us=20_000,
                         position_m=0.75,
-                        event_type="tick",
+                        event_type=EncoderEventType.TICK.value,
                     ),
                     models.EncoderEvent(
                         session_id=session_obj.id,
                         timestamp_us=40_000,
                         position_m=1.50,
-                        event_type="end_switch",
+                        event_type=EncoderEventType.END_SWITCH.value,
                     ),
                 ]
             )

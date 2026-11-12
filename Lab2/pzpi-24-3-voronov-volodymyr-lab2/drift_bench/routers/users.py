@@ -1,12 +1,13 @@
 """Маршрути REST API для CRUD-операцій над користувачами."""
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import crud
 import schemas
 from database import get_db
+from utils.messages import get_message
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -14,29 +15,25 @@ router = APIRouter(prefix="/users", tags=["Users"])
 @router.get("", response_model=list[schemas.UserRead])
 def list_users(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     """Повертає список користувачів без поля password_hash."""
-    try:
-        return crud.get_users(db, skip=skip, limit=limit)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch users",
-        )
+    return crud.get_users(db, skip=skip, limit=limit)
 
 
 @router.post("", response_model=schemas.UserRead, status_code=status.HTTP_201_CREATED)
-def create_user(payload: schemas.UserCreate, db: Session = Depends(get_db)):
+def create_user(
+    payload: schemas.UserCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+):
     """Реєструє нового користувача після перевірки існування ролі."""
-    try:
-        role = crud.get_role(db, payload.role_id)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while verifying role",
-        )
+    role = crud.get_role(db, payload.role_id)
     if role is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Role with id={payload.role_id} does not exist",
+            detail=get_message(
+                "role_does_not_exist",
+                request.headers.get("accept-language"),
+                id=payload.role_id,
+            ),
         )
     try:
         return crud.create_user(db, payload)
@@ -44,60 +41,57 @@ def create_user(payload: schemas.UserCreate, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="User with this email already exists",
-        )
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while creating user",
+            detail=get_message(
+                "user_email_exists", request.headers.get("accept-language")
+            ),
         )
 
 
 @router.get("/{user_id}", response_model=schemas.UserRead)
-def get_user(user_id: int, db: Session = Depends(get_db)):
+def get_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     """Повертає дані користувача за ідентифікатором."""
-    try:
-        user = crud.get_user(db, user_id)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while fetching user",
-        )
+    user = crud.get_user(db, user_id)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"User with id={user_id} not found",
+            detail=get_message(
+                "user_not_found",
+                request.headers.get("accept-language"),
+                id=user_id,
+            ),
         )
     return user
 
 
 @router.put("/{user_id}", response_model=schemas.UserRead)
 def update_user(
-    user_id: int, payload: schemas.UserUpdate, db: Session = Depends(get_db)
+    user_id: int,
+    payload: schemas.UserUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
 ):
     """Оновлює профіль користувача та перевіряє коректність посилання на роль."""
-    try:
-        user = crud.get_user(db, user_id)
-        role_exists = (
-            True
-            if payload.role_id is None
-            else crud.get_role(db, payload.role_id) is not None
-        )
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while validating user update",
-        )
+    user = crud.get_user(db, user_id)
+    role_exists = (
+        True if payload.role_id is None else crud.get_role(db, payload.role_id) is not None
+    )
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"User with id={user_id} not found",
+            detail=get_message(
+                "user_not_found",
+                request.headers.get("accept-language"),
+                id=user_id,
+            ),
         )
     if not role_exists:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Role with id={payload.role_id} does not exist",
+            detail=get_message(
+                "role_does_not_exist",
+                request.headers.get("accept-language"),
+                id=payload.role_id,
+            ),
         )
     try:
         return crud.update_user(db, user, payload)
@@ -105,37 +99,24 @@ def update_user(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Email already in use by another user",
-        )
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while updating user",
+            detail=get_message(
+                "user_email_in_use", request.headers.get("accept-language")
+            ),
         )
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_user(user_id: int, db: Session = Depends(get_db)):
+def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
     """Видаляє обліковий запис користувача зі збереженням знеособленої телеметрії (GDPR)."""
-    try:
-        user = crud.get_user(db, user_id)
-    except SQLAlchemyError:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while fetching user",
-        )
+    user = crud.get_user(db, user_id)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"User with id={user_id} not found",
+            detail=get_message(
+                "user_not_found",
+                request.headers.get("accept-language"),
+                id=user_id,
+            ),
         )
-    try:
-        crud.delete_user(db, user)
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-    except SQLAlchemyError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Database error while deleting user",
-        )
+    crud.delete_user(db, user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

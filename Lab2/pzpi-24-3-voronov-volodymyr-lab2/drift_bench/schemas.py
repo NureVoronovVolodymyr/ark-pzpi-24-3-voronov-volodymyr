@@ -1,12 +1,16 @@
 from datetime import datetime
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-RoleName = Literal["researcher", "business_admin", "security_admin", "sys_admin"]
-BenchStatus = Literal["active", "calibrating", "offline"]
-SessionStatus = Literal["created", "running", "completed", "failed"]
-EncoderEventType = Literal["tick", "start_switch", "end_switch"]
+from constants import (
+    DEFAULT_BENCH_STATUS,
+    DEFAULT_LOCALE,
+    DEFAULT_SESSION_STATUS,
+    DEFAULT_UNITS,
+    BenchStatus,
+    EncoderEventType,
+    RoleName,
+    SessionStatus,
+)
 
 
 class RoleBase(BaseModel):
@@ -27,8 +31,8 @@ class UserBase(BaseModel):
     role_id: int
     email: EmailStr
     full_name: str = Field(..., min_length=2, max_length=150)
-    preferred_locale: str = Field(default="uk", max_length=10)
-    preferred_units: str = Field(default="SI", max_length=10)
+    preferred_locale: str = Field(default=DEFAULT_LOCALE, max_length=10)
+    preferred_units: str = Field(default=DEFAULT_UNITS, max_length=10)
     is_active: bool = True
 
 
@@ -69,7 +73,7 @@ class BenchBase(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
     firmware_version: str = Field(..., min_length=1, max_length=50)
     sampling_rate_hz: int = Field(default=100, gt=0, le=10000)
-    status: BenchStatus = "offline"
+    status: BenchStatus = DEFAULT_BENCH_STATUS
     registered_by: int | None = None
 
 
@@ -131,7 +135,7 @@ class ExperimentSessionBase(BaseModel):
     calibration_id: int | None = None
     title: str = Field(..., min_length=2, max_length=200)
     notes: str | None = None
-    status: SessionStatus = "created"
+    status: SessionStatus = DEFAULT_SESSION_STATUS
 
 
 class ExperimentSessionCreate(ExperimentSessionBase):

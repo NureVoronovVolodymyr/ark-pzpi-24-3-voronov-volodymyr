@@ -1,9 +1,15 @@
+import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from database import Base, engine
 from routers import auth_logs, benches, calibrations, roles, sessions, telemetry, users
+from utils.messages import get_message
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -18,6 +24,29 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(SQLAlchemyError)
+async def sqlalchemy_exception_handler(
+    request: Request, _exception: SQLAlchemyError
+) -> JSONResponse:
+    logger.error(
+        "Unhandled SQLAlchemy error",
+        exc_info=(
+            type(_exception),
+            _exception,
+            _exception.__traceback__,
+        ),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "detail": get_message(
+                "database_error", request.headers.get("accept-language")
+            )
+        },
+    )
+
 
 API_V1_PREFIX = "/api/v1"
 
