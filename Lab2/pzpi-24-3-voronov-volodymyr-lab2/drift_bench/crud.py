@@ -1,6 +1,6 @@
 """Операції доступу до даних (CRUD) через SQLAlchemy 2.0 ORM."""
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 import models
@@ -83,7 +83,12 @@ def update_user(
 
 
 def delete_user(db: Session, user: models.User) -> None:
-    """Видаляє користувача; пов'язана телеметрія знеособлюється через ON DELETE SET NULL."""
+    """Видаляє користувача та очищає IP у пов'язаних записах аудиту."""
+    db.execute(
+        update(models.AuthLog)
+        .where(models.AuthLog.user_id == user.id)
+        .values(ip_address=None)
+    )
     db.delete(user)
     db.commit()
 

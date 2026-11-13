@@ -66,7 +66,7 @@ class User(Base):
     )
 
     role: Mapped["Role"] = relationship("Role", back_populates="users")
-    # passive_deletes=True передає обробку ON DELETE SET NULL безпосередньо СУБД (вимога GDPR)
+    # Делегує встановлення user_id у NULL безпосередньо СУБД.
     auth_logs: Mapped[list["AuthLog"]] = relationship(
         "AuthLog", back_populates="user", passive_deletes=True
     )

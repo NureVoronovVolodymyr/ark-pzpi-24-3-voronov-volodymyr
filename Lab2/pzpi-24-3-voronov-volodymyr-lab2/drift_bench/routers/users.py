@@ -107,7 +107,7 @@ def update_user(
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_user(user_id: int, request: Request, db: Session = Depends(get_db)):
-    """Видаляє обліковий запис користувача зі збереженням знеособленої телеметрії (GDPR)."""
+    """Видаляє обліковий запис зі збереженням історичних даних без персонального зв'язку."""
     user = crud.get_user(db, user_id)
     if user is None:
         raise HTTPException(

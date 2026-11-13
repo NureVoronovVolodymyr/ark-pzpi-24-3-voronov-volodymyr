@@ -355,7 +355,7 @@ def test_telemetry_batch_and_drift_analysis(client: TestClient):
     assert client.get(f"/api/v1/sessions/{session_id}/drift-analysis").status_code == 404
 
 
-def test_gdpr_user_delete_sets_null_preserving_telemetry(client: TestClient):
+def test_user_delete_anonymizes_audit_logs_and_preserves_telemetry(client: TestClient):
     ids = _create_base_fixtures(client)
 
     log_resp = client.post(
@@ -386,6 +386,7 @@ def test_gdpr_user_delete_sets_null_preserving_telemetry(client: TestClient):
     logs_resp = client.get("/api/v1/auth-logs")
     assert logs_resp.status_code == 200
     assert logs_resp.json()[0]["user_id"] is None
+    assert logs_resp.json()[0]["ip_address"] is None
 
 
 def test_bench_delete_restricted_when_sessions_exist(client: TestClient):

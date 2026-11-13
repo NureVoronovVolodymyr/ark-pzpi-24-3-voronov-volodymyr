@@ -22,7 +22,7 @@ def seed_database() -> None:
         role_descriptions = {
             RoleName.RESEARCHER: "Проведення експериментів та аналіз дрейфу IMU",
             RoleName.BUSINESS_ADMIN: "Управління дослідницькими стендами та звітами",
-            RoleName.SECURITY_ADMIN: "Аудит журналів доступу та відповідність GDPR",
+            RoleName.SECURITY_ADMIN: "Аудит журналів і керування політиками зберігання даних",
             RoleName.SYS_ADMIN: "Повне адміністрування інфраструктури та БД",
         }
         role_map: dict[str, models.Role] = {}
