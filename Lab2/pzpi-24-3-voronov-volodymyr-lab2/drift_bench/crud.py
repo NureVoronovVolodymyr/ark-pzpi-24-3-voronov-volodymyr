@@ -28,6 +28,23 @@ def create_role(db: Session, payload: schemas.RoleCreate) -> models.Role:
     return role
 
 
+def update_role(
+    db: Session, role: models.Role, payload: schemas.RoleUpdate
+) -> models.Role:
+    """Оновлює передані поля ролі."""
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(role, field, value)
+    db.commit()
+    db.refresh(role)
+    return role
+
+
+def delete_role(db: Session, role: models.Role) -> None:
+    """Видаляє роль; СУБД забороняє видалення ролі, на яку посилаються користувачі."""
+    db.delete(role)
+    db.commit()
+
+
 def get_users(db: Session, skip: int = 0, limit: int = 100) -> list[models.User]:
     """Повертає список користувачів із пагінацією."""
     stmt = select(models.User).offset(skip).limit(limit)

@@ -174,6 +174,124 @@ def test_roles_and_users_crud(client: TestClient):
     assert get_resp.status_code == 200
 
 
+def test_roles_crud_and_restrict_delete(client: TestClient):
+    role_resp = client.post(
+        "/api/v1/roles",
+        json={"name": "researcher", "description": "Початковий опис"},
+    )
+    assert role_resp.status_code == 201
+    role_id = role_resp.json()["id"]
+
+    get_resp = client.get(f"/api/v1/roles/{role_id}")
+    assert get_resp.status_code == 200
+    assert get_resp.json()["description"] == "Початковий опис"
+
+    update_resp = client.put(
+        f"/api/v1/roles/{role_id}",
+        json={"description": "Оновлений опис"},
+    )
+    assert update_resp.status_code == 200
+    assert update_resp.json()["description"] == "Оновлений опис"
+    invalid_name_update = client.put(
+        f"/api/v1/roles/{role_id}",
+        json={"name": None},
+    )
+    assert invalid_name_update.status_code == 422
+
+    user_resp = client.post(
+        "/api/v1/users",
+        json={
+            "role_id": role_id,
+            "email": "role.owner@driftbench.ua",
+            "password": "StrongPassword123",
+            "full_name": "Власник ролі",
+        },
+    )
+    assert user_resp.status_code == 201
+
+    restricted_delete = client.delete(f"/api/v1/roles/{role_id}")
+    assert restricted_delete.status_code == 409
+    assert client.get(f"/api/v1/roles/{role_id}").status_code == 200
+
+    other_role_resp = client.post(
+        "/api/v1/roles",
+        json={"name": "sys_admin", "description": "Тимчасова роль"},
+    )
+    assert other_role_resp.status_code == 201
+    other_role_id = other_role_resp.json()["id"]
+
+    duplicate_name_update = client.put(
+        f"/api/v1/roles/{role_id}",
+        json={"name": "sys_admin"},
+    )
+    assert duplicate_name_update.status_code == 409
+    assert client.get(f"/api/v1/roles/{role_id}").json()["name"] == "researcher"
+
+    delete_resp = client.delete(f"/api/v1/roles/{other_role_id}")
+    assert delete_resp.status_code == 204
+    assert client.get(f"/api/v1/roles/{other_role_id}").status_code == 404
+    missing_role_update = client.put(
+        f"/api/v1/roles/{other_role_id}",
+        json={"description": "Не існує"},
+    )
+    assert missing_role_update.status_code == 404
+
+
+def test_updates_reject_null_for_required_fields(client: TestClient):
+    ids = _create_base_fixtures(client)
+
+    user_response = client.put(
+        f"/api/v1/users/{ids['user_id']}",
+        json={"role_id": None},
+    )
+    assert user_response.status_code == 422
+
+    bench_response = client.put(
+        f"/api/v1/benches/{ids['bench_id']}",
+        json={"sampling_rate_hz": None},
+    )
+    assert bench_response.status_code == 422
+
+    calibration_response = client.put(
+        f"/api/v1/calibrations/{ids['calibration_id']}",
+        json={"accel_bias_x": None},
+    )
+    assert calibration_response.status_code == 422
+
+    session_response = client.put(
+        f"/api/v1/sessions/{ids['session_id']}",
+        json={"title": None},
+    )
+    assert session_response.status_code == 422
+
+
+def test_updates_allow_clearing_nullable_fields(client: TestClient):
+    ids = _create_base_fixtures(client)
+
+    bench_response = client.put(
+        f"/api/v1/benches/{ids['bench_id']}",
+        json={"registered_by": None},
+    )
+    assert bench_response.status_code == 200
+    assert bench_response.json()["registered_by"] is None
+
+    calibration_response = client.put(
+        f"/api/v1/calibrations/{ids['calibration_id']}",
+        json={"created_by": None},
+    )
+    assert calibration_response.status_code == 200
+    assert calibration_response.json()["created_by"] is None
+
+    session_response = client.put(
+        f"/api/v1/sessions/{ids['session_id']}",
+        json={"user_id": None, "calibration_id": None, "notes": None},
+    )
+    assert session_response.status_code == 200
+    assert session_response.json()["user_id"] is None
+    assert session_response.json()["calibration_id"] is None
+    assert session_response.json()["notes"] is None
+
+
 def test_telemetry_batch_and_drift_analysis(client: TestClient):
     ids = _create_base_fixtures(client)
     session_id = ids["session_id"]

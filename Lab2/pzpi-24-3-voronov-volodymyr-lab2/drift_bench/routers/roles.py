@@ -1,6 +1,6 @@
 """Маршрути REST API для управління ролями користувачів."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -37,3 +37,77 @@ def create_role(
                 name=payload.name.value,
             ),
         )
+
+
+@router.get("/{role_id}", response_model=schemas.RoleRead)
+def get_role(role_id: int, request: Request, db: Session = Depends(get_db)):
+    """Повертає роль за ідентифікатором."""
+    role = crud.get_role(db, role_id)
+    if role is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=get_message(
+                "role_not_found",
+                request.headers.get("accept-language"),
+                id=role_id,
+            ),
+        )
+    return role
+
+
+@router.put("/{role_id}", response_model=schemas.RoleRead)
+def update_role(
+    role_id: int,
+    payload: schemas.RoleUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Оновлює передані поля ролі."""
+    role = crud.get_role(db, role_id)
+    if role is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=get_message(
+                "role_not_found",
+                request.headers.get("accept-language"),
+                id=role_id,
+            ),
+        )
+    try:
+        return crud.update_role(db, role, payload)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=get_message(
+                "role_already_exists",
+                request.headers.get("accept-language"),
+                name=payload.name.value if payload.name is not None else role.name,
+            ),
+        )
+
+
+@router.delete("/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_role(role_id: int, request: Request, db: Session = Depends(get_db)):
+    """Видаляє роль, якщо вона не призначена жодному користувачу."""
+    role = crud.get_role(db, role_id)
+    if role is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=get_message(
+                "role_not_found",
+                request.headers.get("accept-language"),
+                id=role_id,
+            ),
+        )
+    try:
+        crud.delete_role(db, role)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=get_message(
+                "role_cannot_delete", request.headers.get("accept-language")
+            ),
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

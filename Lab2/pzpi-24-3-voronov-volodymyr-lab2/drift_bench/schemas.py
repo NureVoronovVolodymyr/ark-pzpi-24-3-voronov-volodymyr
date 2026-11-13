@@ -1,5 +1,6 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from constants import (
     DEFAULT_BENCH_STATUS,
@@ -20,6 +21,18 @@ class RoleBase(BaseModel):
 
 class RoleCreate(RoleBase):
     pass
+
+
+class RoleUpdate(BaseModel):
+    name: RoleName | None = None
+    description: str | None = None
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def name_cannot_be_null(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Role name cannot be null")
+        return value
 
 
 class RoleRead(RoleBase):
@@ -48,6 +61,22 @@ class UserUpdate(BaseModel):
     preferred_units: str | None = Field(default=None, max_length=10)
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
+
+    @field_validator(
+        "role_id",
+        "email",
+        "full_name",
+        "preferred_locale",
+        "preferred_units",
+        "is_active",
+        "password",
+        mode="before",
+    )
+    @classmethod
+    def reject_null_values_for_required_fields(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("This field cannot be null")
+        return value
 
 
 class UserRead(UserBase):
@@ -89,6 +118,20 @@ class BenchUpdate(BaseModel):
     status: BenchStatus | None = None
     registered_by: int | None = None
 
+    @field_validator(
+        "serial_number",
+        "name",
+        "firmware_version",
+        "sampling_rate_hz",
+        "status",
+        mode="before",
+    )
+    @classmethod
+    def reject_null_values_for_required_fields(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("This field cannot be null")
+        return value
+
 
 class BenchRead(BenchBase):
     id: int
@@ -122,6 +165,22 @@ class CalibrationUpdate(BaseModel):
     encoder_ticks_per_meter: float | None = Field(default=None, gt=0)
     created_by: int | None = None
 
+    @field_validator(
+        "accel_bias_x",
+        "accel_bias_y",
+        "accel_bias_z",
+        "gyro_bias_x",
+        "gyro_bias_y",
+        "gyro_bias_z",
+        "encoder_ticks_per_meter",
+        mode="before",
+    )
+    @classmethod
+    def reject_null_values_for_required_fields(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("This field cannot be null")
+        return value
+
 
 class CalibrationRead(CalibrationBase):
     id: int
@@ -151,6 +210,13 @@ class ExperimentSessionUpdate(BaseModel):
     notes: str | None = None
     ended_at: datetime | None = None
     status: SessionStatus | None = None
+
+    @field_validator("bench_id", "title", "status", mode="before")
+    @classmethod
+    def reject_null_values_for_required_fields(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("This field cannot be null")
+        return value
 
 
 class ExperimentSessionRead(ExperimentSessionBase):
