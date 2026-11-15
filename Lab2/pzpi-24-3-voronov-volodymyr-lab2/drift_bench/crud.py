@@ -56,6 +56,12 @@ def get_user(db: Session, user_id: int) -> models.User | None:
     return db.get(models.User, user_id)
 
 
+def get_user_by_email(db: Session, email: str) -> models.User | None:
+    """Шукає обліковий запис за адресою електронної пошти."""
+    stmt = select(models.User).where(models.User.email == email)
+    return db.scalars(stmt).first()
+
+
 def create_user(db: Session, payload: schemas.UserCreate) -> models.User:
     """Створює користувача, зберігаючи пароль виключно у вигляді хешу."""
     data = payload.model_dump(exclude={"password"})
@@ -91,6 +97,32 @@ def delete_user(db: Session, user: models.User) -> None:
     )
     db.delete(user)
     db.commit()
+
+
+def get_system_settings(db: Session) -> models.SystemSettings:
+    """Повертає єдиний запис налаштувань, створюючи значення за замовчуванням."""
+    settings = db.get(models.SystemSettings, 1)
+    if settings is None:
+        settings = models.SystemSettings(id=1)
+        db.add(settings)
+        db.commit()
+        db.refresh(settings)
+    return settings
+
+
+def update_system_settings(
+    db: Session,
+    settings: models.SystemSettings,
+    payload: schemas.SystemSettingsUpdate,
+    updated_by_user_id: int,
+) -> models.SystemSettings:
+    """Оновлює дозволені параметри системи та фіксує адміністратора-зміни."""
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(settings, field, value)
+    settings.updated_by_user_id = updated_by_user_id
+    db.commit()
+    db.refresh(settings)
+    return settings
 
 
 def get_auth_logs(
@@ -260,6 +292,18 @@ def get_imu_samples(
     return list(db.scalars(stmt).all())
 
 
+def get_imu_samples_for_analysis(
+    db: Session, session_id: int
+) -> list[models.ImuSample]:
+    """Loads the full ordered IMU series required for drift integration."""
+    stmt = (
+        select(models.ImuSample)
+        .where(models.ImuSample.session_id == session_id)
+        .order_by(models.ImuSample.timestamp_us.asc())
+    )
+    return list(db.scalars(stmt).all())
+
+
 def create_imu_sample(
     db: Session, session_id: int, payload: schemas.ImuSampleCreate
 ) -> models.ImuSample:
@@ -313,6 +357,18 @@ def get_encoder_events(
         .order_by(models.EncoderEvent.timestamp_us.asc())
         .offset(skip)
         .limit(limit)
+    )
+    return list(db.scalars(stmt).all())
+
+
+def get_encoder_events_for_analysis(
+    db: Session, session_id: int
+) -> list[models.EncoderEvent]:
+    """Loads all ordered encoder references required for drift comparison."""
+    stmt = (
+        select(models.EncoderEvent)
+        .where(models.EncoderEvent.session_id == session_id)
+        .order_by(models.EncoderEvent.timestamp_us.asc())
     )
     return list(db.scalars(stmt).all())
 
@@ -374,6 +430,30 @@ def create_drift_analysis(
     """Зберігає обчислені показники дрейфу для сесії."""
     analysis = models.DriftAnalysis(session_id=session_id, **payload.model_dump())
     db.add(analysis)
+    db.commit()
+    db.refresh(analysis)
+    return analysis
+
+
+def save_drift_analysis(
+    db: Session,
+    session_id: int,
+    *,
+    mean_abs_error_m: float,
+    max_drift_m: float,
+    rms_error_m: float,
+    total_distance_m: float,
+) -> models.DriftAnalysis:
+    """Creates or refreshes the calculated metrics for one experiment session."""
+    analysis = get_drift_analysis(db, session_id)
+    if analysis is None:
+        analysis = models.DriftAnalysis(session_id=session_id)
+        db.add(analysis)
+    analysis.mean_abs_error_m = mean_abs_error_m
+    analysis.max_drift_m = max_drift_m
+    analysis.rms_error_m = rms_error_m
+    analysis.total_distance_m = total_distance_m
+    analysis.calculated_at = models.utc_now()
     db.commit()
     db.refresh(analysis)
     return analysis

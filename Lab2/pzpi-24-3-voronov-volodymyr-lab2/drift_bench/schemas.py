@@ -1,6 +1,13 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from constants import (
     DEFAULT_BENCH_STATUS,
@@ -83,6 +90,17 @@ class UserRead(UserBase):
     id: int
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class AccessTokenRead(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
 
 
 class AuthLogCreate(BaseModel):
@@ -256,6 +274,7 @@ class EncoderEventRead(EncoderEventCreate):
 
 
 class DriftAnalysisCreate(BaseModel):
+    mean_abs_error_m: float | None = Field(default=None, ge=0)
     max_drift_m: float = Field(..., ge=0)
     rms_error_m: float = Field(..., ge=0)
     total_distance_m: float = Field(..., ge=0)
@@ -266,3 +285,36 @@ class DriftAnalysisRead(DriftAnalysisCreate):
     session_id: int
     calculated_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class SystemSettingsRead(BaseModel):
+    default_sampling_rate_hz: int
+    max_telemetry_batch_size: int
+    updated_at: datetime
+    updated_by_user_id: int | None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SystemSettingsUpdate(BaseModel):
+    default_sampling_rate_hz: int | None = Field(default=None, gt=0, le=10000)
+    max_telemetry_batch_size: int | None = Field(default=None, gt=0, le=10000)
+
+    @model_validator(mode="after")
+    def require_nonempty_nonnull_update(self) -> "SystemSettingsUpdate":
+        if not self.model_fields_set:
+            raise ValueError("At least one setting must be provided")
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("Settings cannot be null")
+        return self
+
+
+class AdminOverview(BaseModel):
+    generated_at: datetime
+    users_total: int
+    users_active: int
+    benches_total: int
+    sessions_total: int
+    sessions_running: int
+    imu_samples_total: int
+    encoder_events_total: int
+    auth_events_last_24h: int

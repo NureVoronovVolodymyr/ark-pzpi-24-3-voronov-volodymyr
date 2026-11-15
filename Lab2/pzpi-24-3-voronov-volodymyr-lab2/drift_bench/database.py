@@ -4,7 +4,7 @@ import os
 from collections.abc import Generator
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 DEFAULT_DATABASE_URL = "sqlite:///./drift_bench.db"
@@ -44,6 +44,22 @@ SessionLocal: sessionmaker[Session] = sessionmaker(
     autoflush=False,
     bind=engine,
 )
+
+
+def initialize_database(db_engine: Engine = engine) -> None:
+    """Create missing tables and apply small additive schema upgrades."""
+    Base.metadata.create_all(bind=db_engine)
+    with db_engine.begin() as connection:
+        inspector = inspect(connection)
+        if "drift_analyses" not in inspector.get_table_names():
+            return
+        columns = {
+            column["name"] for column in inspector.get_columns("drift_analyses")
+        }
+        if "mean_abs_error_m" not in columns:
+            connection.execute(
+                text("ALTER TABLE drift_analyses ADD COLUMN mean_abs_error_m FLOAT")
+            )
 
 
 def get_db() -> Generator[Session, None, None]:

@@ -17,6 +17,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from constants import (
     DEFAULT_BENCH_STATUS,
     DEFAULT_LOCALE,
+    DEFAULT_MAX_TELEMETRY_BATCH_SIZE,
+    DEFAULT_SAMPLING_RATE_HZ,
     DEFAULT_SESSION_STATUS,
     DEFAULT_UNITS,
 )
@@ -78,6 +80,26 @@ class User(Base):
     )
     experiment_sessions: Mapped[list["ExperimentSession"]] = relationship(
         "ExperimentSession", back_populates="user", passive_deletes=True
+    )
+
+
+class SystemSettings(Base):
+    """Поточні параметри серверної частини, керовані адміністратором."""
+
+    __tablename__ = "system_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    default_sampling_rate_hz: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=DEFAULT_SAMPLING_RATE_HZ
+    )
+    max_telemetry_batch_size: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=DEFAULT_MAX_TELEMETRY_BATCH_SIZE
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
+    updated_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
 
 
@@ -266,6 +288,7 @@ class DriftAnalysis(Base):
         nullable=False,
         unique=True,
     )
+    mean_abs_error_m: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_drift_m: Mapped[float] = mapped_column(Float, nullable=False)
     rms_error_m: Mapped[float] = mapped_column(Float, nullable=False)
     total_distance_m: Mapped[float] = mapped_column(Float, nullable=False)
