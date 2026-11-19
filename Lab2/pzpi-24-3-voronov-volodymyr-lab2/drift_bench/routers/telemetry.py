@@ -6,10 +6,22 @@ from sqlalchemy.orm import Session
 
 import crud
 import schemas
+from constants import RoleName
 from database import get_db
+from services.drift import DriftCalculationError, calculate_drift_metrics
+from utils.auth import get_current_user, require_roles
 from utils.messages import get_message
 
-router = APIRouter(prefix="/sessions/{session_id}", tags=["Telemetry & Drift Analysis"])
+router = APIRouter(
+    prefix="/sessions/{session_id}",
+    tags=["Telemetry & Drift Analysis"],
+    dependencies=[Depends(get_current_user)],
+)
+DATA_WRITE_ROLES = (
+    RoleName.RESEARCHER,
+    RoleName.BUSINESS_ADMIN,
+    RoleName.SYS_ADMIN,
+)
 
 
 def _ensure_session_exists(
@@ -45,6 +57,7 @@ def list_imu_samples(
     "/imu-samples",
     response_model=schemas.ImuSampleRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(*DATA_WRITE_ROLES))],
 )
 def create_imu_sample(
     session_id: int,
@@ -61,6 +74,7 @@ def create_imu_sample(
     "/imu-samples/batch",
     response_model=list[schemas.ImuSampleRead],
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(*DATA_WRITE_ROLES))],
 )
 def create_imu_samples_batch(
     session_id: int,
@@ -77,10 +91,24 @@ def create_imu_samples_batch(
                 "batch_empty_imu", request.headers.get("accept-language")
             ),
         )
+    max_batch_size = crud.get_system_settings(db).max_telemetry_batch_size
+    if len(payloads) > max_batch_size:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=get_message(
+                "batch_too_large",
+                request.headers.get("accept-language"),
+                max_size=max_batch_size,
+            ),
+        )
     return crud.create_imu_samples_batch(db, session_id=session_id, payloads=payloads)
 
 
-@router.delete("/imu-samples/{sample_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/imu-samples/{sample_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_roles(*DATA_WRITE_ROLES))],
+)
 def delete_imu_sample(
     session_id: int,
     sample_id: int,
@@ -121,6 +149,7 @@ def list_encoder_events(
     "/encoder-events",
     response_model=schemas.EncoderEventRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(*DATA_WRITE_ROLES))],
 )
 def create_encoder_event(
     session_id: int,
@@ -137,6 +166,7 @@ def create_encoder_event(
     "/encoder-events/batch",
     response_model=list[schemas.EncoderEventRead],
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(*DATA_WRITE_ROLES))],
 )
 def create_encoder_events_batch(
     session_id: int,
@@ -153,12 +183,26 @@ def create_encoder_events_batch(
                 "batch_empty_encoder", request.headers.get("accept-language")
             ),
         )
+    max_batch_size = crud.get_system_settings(db).max_telemetry_batch_size
+    if len(payloads) > max_batch_size:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=get_message(
+                "batch_too_large",
+                request.headers.get("accept-language"),
+                max_size=max_batch_size,
+            ),
+        )
     return crud.create_encoder_events_batch(
         db, session_id=session_id, payloads=payloads
     )
 
 
-@router.delete("/encoder-events/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/encoder-events/{event_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_roles(*DATA_WRITE_ROLES))],
+)
 def delete_encoder_event(
     session_id: int,
     event_id: int,
@@ -205,6 +249,7 @@ def get_drift_analysis(
     "/drift-analysis",
     response_model=schemas.DriftAnalysisRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(*DATA_WRITE_ROLES))],
 )
 def create_drift_analysis(
     session_id: int,
@@ -228,7 +273,80 @@ def create_drift_analysis(
         )
 
 
-@router.delete("/drift-analysis", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/drift-analysis/calculate",
+    response_model=schemas.DriftAnalysisRead,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_roles(*DATA_WRITE_ROLES))],
+)
+def calculate_session_drift(
+    session_id: int,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """Calculates and stores error metrics by comparing integrated IMU and encoder data."""
+    session_obj = crud.get_session(db, session_id)
+    if session_obj is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=get_message(
+                "session_not_found",
+                request.headers.get("accept-language"),
+                id=session_id,
+            ),
+        )
+    if session_obj.calibration_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=get_message(
+                "drift_calibration_required",
+                request.headers.get("accept-language"),
+            ),
+        )
+    calibration = crud.get_calibration(db, session_obj.calibration_id)
+    if calibration is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=get_message(
+                "drift_calibration_required",
+                request.headers.get("accept-language"),
+            ),
+        )
+    try:
+        metrics = calculate_drift_metrics(
+            crud.get_imu_samples_for_analysis(db, session_id),
+            crud.get_encoder_events_for_analysis(db, session_id),
+            calibration,
+        )
+    except DriftCalculationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=get_message(
+                "drift_calculation_invalid",
+                request.headers.get("accept-language"),
+            ),
+        ) from exc
+
+    existing_analysis = crud.get_drift_analysis(db, session_id)
+    analysis = crud.save_drift_analysis(
+        db,
+        session_id,
+        mean_abs_error_m=metrics.mean_abs_error_m,
+        max_drift_m=metrics.max_drift_m,
+        rms_error_m=metrics.rms_error_m,
+        total_distance_m=metrics.total_distance_m,
+    )
+    if existing_analysis is None:
+        response.status_code = status.HTTP_201_CREATED
+    return analysis
+
+
+@router.delete(
+    "/drift-analysis",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_roles(*DATA_WRITE_ROLES))],
+)
 def delete_drift_analysis(
     session_id: int, request: Request, db: Session = Depends(get_db)
 ):

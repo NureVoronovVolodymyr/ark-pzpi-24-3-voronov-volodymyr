@@ -5,11 +5,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import crud
+import models
 import schemas
+from constants import RoleName
 from database import get_db
+from utils.auth import get_current_user, require_roles
 from utils.messages import get_message
 
-router = APIRouter(prefix="/benches", tags=["Benches"])
+router = APIRouter(
+    prefix="/benches", tags=["Benches"], dependencies=[Depends(get_current_user)]
+)
+BENCH_ADMIN_ROLES = (RoleName.BUSINESS_ADMIN, RoleName.SYS_ADMIN)
 
 
 @router.get("", response_model=list[schemas.BenchRead])
@@ -18,13 +24,26 @@ def list_benches(skip: int = 0, limit: int = 100, db: Session = Depends(get_db))
     return crud.get_benches(db, skip=skip, limit=limit)
 
 
-@router.post("", response_model=schemas.BenchRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=schemas.BenchRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(*BENCH_ADMIN_ROLES))],
+)
 def create_bench(
     payload: schemas.BenchCreate,
     request: Request,
+    current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Реєструє новий стенд із перевіркою унікальності серійного номера."""
+    if "sampling_rate_hz" not in payload.model_fields_set:
+        settings = crud.get_system_settings(db)
+        payload = payload.model_copy(
+            update={"sampling_rate_hz": settings.default_sampling_rate_hz}
+        )
+    if payload.registered_by is None:
+        payload = payload.model_copy(update={"registered_by": current_user.id})
     if payload.registered_by is not None:
         owner = crud.get_user(db, payload.registered_by)
         if owner is None:
@@ -64,7 +83,11 @@ def get_bench(bench_id: int, request: Request, db: Session = Depends(get_db)):
     return bench
 
 
-@router.put("/{bench_id}", response_model=schemas.BenchRead)
+@router.put(
+    "/{bench_id}",
+    response_model=schemas.BenchRead,
+    dependencies=[Depends(require_roles(*BENCH_ADMIN_ROLES))],
+)
 def update_bench(
     bench_id: int,
     payload: schemas.BenchUpdate,
@@ -108,7 +131,11 @@ def update_bench(
         )
 
 
-@router.delete("/{bench_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{bench_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_roles(*BENCH_ADMIN_ROLES))],
+)
 def delete_bench(bench_id: int, request: Request, db: Session = Depends(get_db)):
     """Видаляє стенд; повертає 409 Conflict, якщо на ньому є збережені експерименти."""
     bench = crud.get_bench(db, bench_id)

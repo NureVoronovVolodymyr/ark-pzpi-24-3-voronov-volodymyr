@@ -4,11 +4,23 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 import crud
+import models
 import schemas
+from constants import RoleName
 from database import get_db
+from utils.auth import get_current_user, require_roles
 from utils.messages import get_message
 
-router = APIRouter(prefix="/sessions", tags=["Experiment Sessions"])
+router = APIRouter(
+    prefix="/sessions",
+    tags=["Experiment Sessions"],
+    dependencies=[Depends(get_current_user)],
+)
+SESSION_WRITE_ROLES = (
+    RoleName.RESEARCHER,
+    RoleName.BUSINESS_ADMIN,
+    RoleName.SYS_ADMIN,
+)
 
 
 @router.get("", response_model=list[schemas.ExperimentSessionRead])
@@ -26,10 +38,12 @@ def list_sessions(
     "",
     response_model=schemas.ExperimentSessionRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(*SESSION_WRITE_ROLES))],
 )
 def create_session(
     payload: schemas.ExperimentSessionCreate,
     request: Request,
+    current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Створює експериментальну сесію з перевіркою узгодженості стенда та калібрування."""
@@ -53,6 +67,17 @@ def create_session(
                 request.headers.get("accept-language"),
                 id=payload.bench_id,
             ),
+        )
+    if payload.user_id is None:
+        payload = payload.model_copy(update={"user_id": current_user.id})
+    elif (
+        payload.user_id != current_user.id
+        and current_user.role.name
+        not in {RoleName.BUSINESS_ADMIN.value, RoleName.SYS_ADMIN.value}
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot create a session for another user",
         )
     if not user_exists:
         raise HTTPException(
@@ -102,11 +127,16 @@ def get_session(
     return session_obj
 
 
-@router.put("/{session_id}", response_model=schemas.ExperimentSessionRead)
+@router.put(
+    "/{session_id}",
+    response_model=schemas.ExperimentSessionRead,
+    dependencies=[Depends(require_roles(*SESSION_WRITE_ROLES))],
+)
 def update_session(
     session_id: int,
     payload: schemas.ExperimentSessionUpdate,
     request: Request,
+    current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Оновлює сесію та гарантує, що результуюче калібрування належить результуючому стенду."""
@@ -119,6 +149,16 @@ def update_session(
                 request.headers.get("accept-language"),
                 id=session_id,
             ),
+        )
+    if (
+        payload.user_id is not None
+        and payload.user_id != current_user.id
+        and current_user.role.name
+        not in {RoleName.BUSINESS_ADMIN.value, RoleName.SYS_ADMIN.value}
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot assign a session to another user",
         )
 
     # Визначаємо результуючі bench_id та calibration_id з урахуванням явно переданих полів
@@ -186,7 +226,11 @@ def update_session(
     return crud.update_session(db, session_obj, payload)
 
 
-@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{session_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_roles(*SESSION_WRITE_ROLES))],
+)
 def delete_session(
     session_id: int, request: Request, db: Session = Depends(get_db)
 ):

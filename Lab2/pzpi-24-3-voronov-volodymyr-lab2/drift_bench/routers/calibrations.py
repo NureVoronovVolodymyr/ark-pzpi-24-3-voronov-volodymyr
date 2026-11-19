@@ -2,11 +2,19 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 import crud
+import models
 import schemas
+from constants import RoleName
 from database import get_db
+from utils.auth import get_current_user, require_roles
 from utils.messages import get_message
 
-router = APIRouter(prefix="/calibrations", tags=["Calibrations"])
+router = APIRouter(
+    prefix="/calibrations",
+    tags=["Calibrations"],
+    dependencies=[Depends(get_current_user)],
+)
+CALIBRATION_ADMIN_ROLES = (RoleName.BUSINESS_ADMIN, RoleName.SYS_ADMIN)
 
 
 @router.get("", response_model=list[schemas.CalibrationRead])
@@ -20,13 +28,19 @@ def list_calibrations(
 
 
 @router.post(
-    "", response_model=schemas.CalibrationRead, status_code=status.HTTP_201_CREATED
+    "",
+    response_model=schemas.CalibrationRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles(*CALIBRATION_ADMIN_ROLES))],
 )
 def create_calibration(
     payload: schemas.CalibrationCreate,
     request: Request,
+    current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if payload.created_by is None:
+        payload = payload.model_copy(update={"created_by": current_user.id})
     if crud.get_bench(db, payload.bench_id) is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -68,7 +82,11 @@ def get_calibration(
     return calibration
 
 
-@router.put("/{calibration_id}", response_model=schemas.CalibrationRead)
+@router.put(
+    "/{calibration_id}",
+    response_model=schemas.CalibrationRead,
+    dependencies=[Depends(require_roles(*CALIBRATION_ADMIN_ROLES))],
+)
 def update_calibration(
     calibration_id: int,
     payload: schemas.CalibrationUpdate,
@@ -100,7 +118,11 @@ def update_calibration(
     return crud.update_calibration(db, calibration, payload)
 
 
-@router.delete("/{calibration_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{calibration_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_roles(*CALIBRATION_ADMIN_ROLES))],
+)
 def delete_calibration(
     calibration_id: int, request: Request, db: Session = Depends(get_db)
 ):
