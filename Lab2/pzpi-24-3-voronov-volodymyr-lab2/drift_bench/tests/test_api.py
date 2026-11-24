@@ -542,6 +542,10 @@ def test_authentication_and_role_permissions(client: TestClient):
     assert (
         client.get("/api/v1/users", headers=researcher_headers).status_code == 403
     )
+    assert (
+        client.get("/api/v1/admin/backup", headers=researcher_headers).status_code
+        == 403
+    )
 
 
 def test_admin_settings_apply_to_new_benches_and_batch_limit(client: TestClient):
@@ -588,6 +592,152 @@ def test_admin_settings_apply_to_new_benches_and_batch_limit(client: TestClient)
     assert overview.json()["users_total"] == 2
     assert overview.json()["benches_total"] == 2
     assert overview.json()["sessions_total"] == 1
+
+
+def test_admin_backup_export_and_bootstrap_only_restore(client: TestClient):
+    exported = client.get("/api/v1/admin/backup")
+    assert exported.status_code == 200
+    assert "attachment" in exported.headers["content-disposition"]
+    backup = exported.json()
+
+    backup["roles"].append(
+        {"id": 20, "name": "researcher", "description": "Imported researcher"}
+    )
+    backup["users"].append(
+        {
+            "id": 20,
+            "role_id": 20,
+            "email": "imported.researcher@driftbench.ua",
+            "password_hash": "imported-password-hash",
+            "full_name": "Imported Researcher",
+            "preferred_locale": "uk",
+            "preferred_units": "SI",
+            "is_active": True,
+            "created_at": "2026-01-01T00:00:00Z",
+        }
+    )
+    backup["system_settings"] = {
+        "default_sampling_rate_hz": 250,
+        "max_telemetry_batch_size": 500,
+        "updated_at": "2026-01-01T00:00:00Z",
+        "updated_by_user_id": 20,
+    }
+    backup["benches"].append(
+        {
+            "id": 20,
+            "serial_number": "DB-BACKUP-01",
+            "name": "Imported bench",
+            "firmware_version": "1.0",
+            "sampling_rate_hz": 100,
+            "status": "active",
+            "registered_by": 20,
+            "created_at": "2026-01-01T00:00:00Z",
+        }
+    )
+    backup["calibrations"].append(
+        {
+            "id": 20,
+            "bench_id": 20,
+            "accel_bias_x": 0.01,
+            "accel_bias_y": 0.0,
+            "accel_bias_z": 0.0,
+            "gyro_bias_x": 0.0,
+            "gyro_bias_y": 0.0,
+            "gyro_bias_z": 0.0,
+            "encoder_ticks_per_meter": 1000.0,
+            "created_by": 20,
+            "calibrated_at": "2026-01-01T00:00:00Z",
+        }
+    )
+    backup["sessions"].append(
+        {
+            "id": 20,
+            "bench_id": 20,
+            "user_id": 20,
+            "calibration_id": 20,
+            "title": "Imported session",
+            "notes": None,
+            "started_at": "2026-01-01T00:00:00Z",
+            "ended_at": None,
+            "status": "completed",
+        }
+    )
+    backup["imu_samples"].append(
+        {
+            "id": 20,
+            "session_id": 20,
+            "timestamp_us": 0,
+            "ax": 0.01,
+            "ay": 0.0,
+            "az": 0.0,
+            "gx": 0.0,
+            "gy": 0.0,
+            "gz": 0.0,
+            "checksum_valid": True,
+        }
+    )
+    backup["encoder_events"].append(
+        {
+            "id": 20,
+            "session_id": 20,
+            "timestamp_us": 0,
+            "position_m": 0.0,
+            "event_type": "start_switch",
+        }
+    )
+    backup["drift_analyses"].append(
+        {
+            "id": 20,
+            "session_id": 20,
+            "mean_abs_error_m": 0.0,
+            "max_drift_m": 0.0,
+            "rms_error_m": 0.0,
+            "total_distance_m": 0.0,
+            "calculated_at": "2026-01-01T00:00:00Z",
+        }
+    )
+
+    restored = client.post("/api/v1/admin/backup/restore", json=backup)
+    assert restored.status_code == 200, restored.json()
+    assert restored.json()["benches_imported"] == 1
+    assert restored.json()["sessions_imported"] == 1
+    assert client.get("/api/v1/benches/20").status_code == 200
+    assert client.get("/api/v1/sessions/20/drift-analysis").status_code == 200
+    assert client.get("/api/v1/admin/settings").json()[
+        "default_sampling_rate_hz"
+    ] == 250
+
+
+def test_admin_backup_restore_rejects_nonempty_target(client: TestClient):
+    _create_base_fixtures(client)
+    backup = client.get("/api/v1/admin/backup").json()
+
+    response = client.post("/api/v1/admin/backup/restore", json=backup)
+
+    assert response.status_code == 409
+
+
+def test_admin_backup_restore_rejects_invalid_references(client: TestClient):
+    backup = client.get("/api/v1/admin/backup").json()
+    backup["imu_samples"].append(
+        {
+            "id": 99,
+            "session_id": 999,
+            "timestamp_us": 0,
+            "ax": 0.0,
+            "ay": 0.0,
+            "az": 0.0,
+            "gx": 0.0,
+            "gy": 0.0,
+            "gz": 0.0,
+            "checksum_valid": True,
+        }
+    )
+
+    response = client.post("/api/v1/admin/backup/restore", json=backup)
+
+    assert response.status_code == 422
+    assert client.get("/api/v1/benches").json() == []
 
 
 def test_calculate_and_refresh_drift_analysis(client: TestClient):

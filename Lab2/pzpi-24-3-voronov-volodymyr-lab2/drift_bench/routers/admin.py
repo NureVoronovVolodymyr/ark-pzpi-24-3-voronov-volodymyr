@@ -3,8 +3,9 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -13,7 +14,14 @@ import models
 import schemas
 from constants import RoleName
 from database import get_db
+from services.backup import (
+    BackupConflictError,
+    InvalidBackupError,
+    create_backup,
+    restore_backup,
+)
 from utils.auth import get_current_user, require_roles
+from utils.messages import get_message
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
 ADMIN_ROLES = (
@@ -83,3 +91,80 @@ def get_admin_overview(
             models.AuthLog, models.AuthLog.created_at >= last_day
         ),
     )
+
+
+@router.get(
+    "/backup",
+    response_model=schemas.AdminBackup,
+    dependencies=[Depends(require_roles(RoleName.SYS_ADMIN))],
+)
+def export_backup(
+    request: Request,
+    response: Response,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> schemas.AdminBackup:
+    """Returns a downloadable logical snapshot of all server-side records."""
+    crud.create_auth_log(
+        db,
+        schemas.AuthLogCreate(
+            user_id=current_user.id,
+            event_type="backup_export",
+            ip_address=request.client.host if request.client else None,
+        ),
+    )
+    response.headers["Content-Disposition"] = (
+        'attachment; filename="drift-bench-backup.json"'
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return create_backup(db)
+
+
+@router.post(
+    "/backup/restore",
+    response_model=schemas.AdminBackupImportResult,
+    dependencies=[Depends(require_roles(RoleName.SYS_ADMIN))],
+)
+def import_backup(
+    payload: schemas.AdminBackup,
+    request: Request,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> schemas.AdminBackupImportResult:
+    """Restores a snapshot into a database containing only its bootstrap admin."""
+    try:
+        result = restore_backup(db, payload, current_user)
+    except BackupConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=get_message(
+                "backup_import_not_empty", request.headers.get("accept-language")
+            ),
+        ) from exc
+    except InvalidBackupError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=get_message(
+                "backup_invalid", request.headers.get("accept-language")
+            ),
+        ) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=get_message(
+                "backup_invalid", request.headers.get("accept-language")
+            ),
+        ) from exc
+
+    crud.create_auth_log(
+        db,
+        schemas.AuthLogCreate(
+            user_id=current_user.id,
+            event_type="backup_import",
+            ip_address=request.client.host if request.client else None,
+        ),
+    )
+    return result

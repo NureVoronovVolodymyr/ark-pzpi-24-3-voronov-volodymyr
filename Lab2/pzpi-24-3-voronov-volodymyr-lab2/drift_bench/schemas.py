@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -318,3 +319,39 @@ class AdminOverview(BaseModel):
     imu_samples_total: int
     encoder_events_total: int
     auth_events_last_24h: int
+
+
+class AdminBackupUser(UserRead):
+    """Backup-only user record including the password hash for restoration."""
+
+    password_hash: str = Field(..., min_length=1, max_length=255)
+
+
+class AdminBackup(BaseModel):
+    """Versioned logical backup of server data and system settings."""
+
+    format_version: Literal[1] = 1
+    exported_at: datetime
+    roles: list[RoleRead]
+    users: list[AdminBackupUser]
+    system_settings: SystemSettingsRead | None
+    auth_logs: list[AuthLogRead]
+    benches: list[BenchRead]
+    calibrations: list[CalibrationRead]
+    sessions: list[ExperimentSessionRead]
+    imu_samples: list[ImuSampleRead]
+    encoder_events: list[EncoderEventRead]
+    drift_analyses: list[DriftAnalysisRead]
+
+
+class AdminBackupImportResult(BaseModel):
+    roles_imported: int
+    users_imported: int
+    system_settings_imported: bool
+    auth_logs_imported: int
+    benches_imported: int
+    calibrations_imported: int
+    sessions_imported: int
+    imu_samples_imported: int
+    encoder_events_imported: int
+    drift_analyses_imported: int

@@ -50,7 +50,10 @@ def _build_env(project_root: Path, command: str) -> dict[str, str]:
 
 def main() -> None:
     if len(sys.argv) < 2:
-        print("Usage: python manage.py [seed | run | test | db-up | db-down]")
+        print(
+            "Usage: python manage.py "
+            "[seed | bootstrap-admin | run | test | db-up | db-down]"
+        )
         sys.exit(1)
 
     project_root = _resolve_project_root()
@@ -60,6 +63,7 @@ def main() -> None:
 
     commands = {
         "seed": [python_exe, "seed.py", *extra_args],
+        "bootstrap-admin": [python_exe, "scripts/bootstrap_admin.py", *extra_args],
         "run": [python_exe, "-m", "uvicorn", "main:app", "--reload", *extra_args],
         "test": [python_exe, "-m", "pytest", "-v", *extra_args],
         "db-up": ["docker", "compose", "up", "-d", *extra_args],

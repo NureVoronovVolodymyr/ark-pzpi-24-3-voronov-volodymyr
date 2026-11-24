@@ -29,6 +29,8 @@ ERROR_MESSAGES = {
         "encoder_event_not_found": "Encoder event with id={id} not found in session {session_id}",
         "drift_analysis_not_found": "Drift analysis for session {session_id} not found",
         "drift_analysis_exists": "Drift analysis already exists for session {session_id}",
+        "backup_import_not_empty": "Backup import requires an empty database with only its bootstrap administrator",
+        "backup_invalid": "Backup is invalid or conflicts with the target database",
     },
     "uk": {
         "database_error": "Помилка бази даних",
@@ -58,6 +60,8 @@ ERROR_MESSAGES = {
         "encoder_event_not_found": "Подію енкодера з id={id} не знайдено в сесії {session_id}",
         "drift_analysis_not_found": "Аналіз дрейфу для сесії {session_id} не знайдено",
         "drift_analysis_exists": "Аналіз дрейфу для сесії {session_id} вже існує",
+        "backup_import_not_empty": "Для імпорту база має містити лише початкового системного адміністратора",
+        "backup_invalid": "Резервна копія некоректна або містить конфлікти з цільовою базою",
     },
 }
 
