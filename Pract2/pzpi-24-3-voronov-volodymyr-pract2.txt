@@ -1,0 +1,457 @@
+Харківський національний університет радіоелектроніки
+Факультет комп’ютерних наук
+Кафедра програмної інженерії
+
+ЗВІТ
+до практичного заняття №2
+з дисципліни «Аналіз та рефакторинг коду»
+на тему: «Методи рефакторингу коду програмного забезпечення»
+
+Виконав
+ст. групи ПЗПІ-24-3
+Воронов Володимир Іванович
+
+Перевірив
+ст. викладач кафедри ПІ
+Сокорчук Ігор Петрович
+
+Харків 2026
+
+1 ІСТОРІЯ ЗМІН
+№	Дата	    Версія звіту	Опис змін та виправлень
+1	20.11.2026	0.1	            Створено титульний аркуш, розділ «Завдання» та підрозділ 3.1
+2	21.11.2026	0.2	            Описано методи Separate Query from Modifier та Encapsulate Collection
+3	22.11.2026	0.3	            Описано метод Replace Constructor with Factory Method та вплив на архітектуру
+4	24.11.2026	0.4	            Додано висновки, використані джерела та структуру додатків А-В
+5	25.11.2026	1.0	            Узгоджено фрагменти коду, перелік слайдів і результати перевірки тестами
+
+2 ЗАВДАННЯ
+Мета практичного заняття полягає в практичному застосуванні методів рефакторингу з книги Мартіна Фаулера [1, 2] на реальних фрагментах власного проєкту. Потрібно знайти конкретні проблемні місця в коді, показати код до і після перетворення та пояснити, що саме покращилося.
+Для виконання роботи обрано три методи: Separate Query from Modifier, Encapsulate Collection і Replace Constructor with Factory Method. Усі приклади взято із серверної частини системи Drift-Bench на Python, оформлено як окремі виконувані модулі з автоматичними тестами, а також підготовлено матеріали для презентації та відеозапису відповідно до вимог оформлення звітів [3, 4].
+
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+3.1 Контекст кодової бази та вибір методів
+Серверна частина Drift-Bench написана на Python із FastAPI та SQLAlchemy [5]. Поки проєкт невеликий, дрібні компроміси в CRUD-шарі й моделях даних не заважають запуску. Але щойно з’являються нові маршрути, адміністрування й резервне копіювання, такі місця починають створювати приховані помилки або дублювання.
+Саме тому всі три методи прив’язано до реальних класів і функцій проєкту. Перший метод стосується читання системних налаштувань у crud.py, другий вирішує проблему відкритої колекції калібрувань у моделі Bench, а третій приводить до ладу створення облікових записів User під час реєстрації та відновлення з резервної копії. Огляд матеріалів презентації наведено в додатку Б, відеозапис у додатку А, а повний код прикладів у додатку В.
+
+3.2 Метод Separate Query from Modifier
+Початкова версія функції get_system_settings із crud.py мала зручну на перший погляд поведінку: якщо рядка з налаштуваннями ще немає в базі, вона сама його створює й одразу викликає commit. Фрагмент цього коду наведено в лістингу В.1.
+Але функція з назвою get має лише читати дані, а не змінювати стан бази. Через прихований запис навіть звичайний GET-запит або допоміжний виклик get_effective_sampling_rate несподівано фіксує транзакцію. Це ламає принцип розділення команд і запитів, заважає використанню на репліках лише для читання й ускладнює тестування, бо доводиться перевіряти зайві побічні ефекти. До того ж виникає ризик закомітити незавершені зміни іншої операції, якщо функцію викликали всередині більшої транзакції.
+Метод Separate Query from Modifier тут підходить найкраще, бо проблема полягає саме у змішуванні читання й мутації в одній точці. Після перетворення в лістингу В.2 читання винесено в чисті функції find_system_settings та get_effective_sampling_rate, які ніколи не пишуть у сховище й у разі відсутності запису просто повертають None або константу за замовчуванням. Створення початкового рядка перенесено в явний модифікатор initialize_system_settings, який викликається окремо під час ініціалізації чи оновлення параметрів в update_system_settings.
+
+У результаті поведінка коду стала передбачуваною. Будь-який запит на читання можна викликати скільки завгодно разів без ризику змінити базу, а точки запису тепер чітко видно за назвами функцій.
+
+3.3 Метод Encapsulate Collection
+У моделі Bench список калібрувань calibrations відкрито напряму як звичайний змінний список, що показано в лістингу В.3. Будь-який зовнішній модуль може викликати append або clear просто на цьому атрибуті.
+На практиці це створює дірку в бізнес-логіці. Ніщо не заважає випадково додати до одного стенда калібрування з іншим bench_id, записати дублікат ідентифікатора чи передати некоректне значення encoder_ticks_per_meter. Поки перевірки розкидані по маршрутах API, їх легко забути в скрипті міграції або новому сервісі, тож модель даних перестає відповідати за власну цілісність.
+Застосування Encapsulate Collection переносить контроль прямо всередину класу Bench, як показано в лістингу В.4. Внутрішній список приховано в атрибуті _calibrations, а властивість calibrations повертає незмінний кортеж tuple. Читати чи перебирати колекцію можна як і раніше, проте змінити її напряму вже не вийде.
+
+Для модифікації додано методи add_calibration і remove_calibration, а також допоміжний метод latest_calibration. Під час додавання клас сам перевіряє належність калібрування цьому стенду, додатність кількості тиків енкодера та унікальність ідентифікатора. Як правило, такий підхід одразу знімає потребу дублювати однакові перевірки по всіх місцях виклику.
+
+3.4 Метод Replace Constructor with Factory Method
+Модель User у Drift-Bench створюється щонайменше в двох різних сценаріях: під час реєстрації нового користувача з відкритим паролем і під час відновлення запису з резервної копії, де пароль уже збережено як хеш. У початковому варіанті в лістингу В.5 обидва сценарії викликають звичайний конструктор User напряму.
+Головний ризик такого підходу очевидний. Конструктор приймає рядок password_hash і ніяк не перевіряє, чи справді викликач не забув викликати hash_password. Зайва необережність у новому скрипті чи тесті може призвести до збереження відкритого пароля, а нормалізацію пошти й перевірку мінімальної довжини доводиться повторювати в кожному місці створення користувача.
+Метод Replace Constructor with Factory Method вирішує це без ускладнення самого конструктора. У лістингу В.6 замість ручного складання об’єкта введено два іменовані фабричні методи класу. Метод User.create_with_password перевіряє довжину пароля, приводить електронну пошту до нижнього регістру, обчислює хеш PBKDF2-HMAC-SHA256 [6] і проставляє типові налаштування локалі й одиниць. Метод User.from_backup використовується лише для відновлення знімка й окремо перевіряє, що рядок починається з очікуваного префікса хешу, відсікаючи пошкоджені або відкриті паролі.
+
+Після цього намір коду читається з першого погляду. Зрозуміло, де створюється новий обліковий запис, а де відновлюється готовий стан, і помилитися з хешуванням стало набагато складніше.
+
+3.5 Вплив на архітектуру, автоматизація та перевірка тестами
+Усі три перетворення змінюють архітектуру в одному напрямку: інваріанти й відповідальність за стан повертаються з маршрутів і зовнішніх скриптів у самі доменні моделі та чіткі функції доступу. Запити відділяються від команд, колекції перестають бути відкритими для довільних мутацій, а створення чутливих сутностей проходить через явні точки входу.
+Тим не менш виконувати такий рефакторинг повністю вручну необов’язково. Базові кроки на кшталт перейменування полів, винесення методів або оновлення всіх викликів у проєкті надійно автоматизують PyCharm чи розширення Pylance у VS Code, а статичний аналізатор Ruff [7] допомагає швидко знаходити зайві залежності й порушення стилю після змін.
+
+Щоб підтвердити коректність перетворень, для всіх трьох пар модулів написано автоматичні тести в test_pract2.py. Запуск pytest у середовищі Python 3.14.10 проходить успішно, усі 3 тестові сценарії пройдено. Тести фіксують побічний commit, додавання чужого калібрування та пропуск відкритого пароля у версіях до рефакторингу, а також підтверджують, що версії після рефакторингу блокують ці помилки й зберігають очікувану поведінку.
+
+4 ВИСНОВКИ
+У ході практичного заняття на реальних фрагментах проєкту Drift-Bench застосовано три методи рефакторингу Мартіна Фаулера: Separate Query from Modifier, Encapsulate Collection і Replace Constructor with Factory Method. Кожен метод усунув конкретну ваду дизайну, а саме прихований запис у БД під час читання, неконтрольовану зміну списку калібрувань і небезпечне ручне створення користувачів із хешами паролів.
+Загалом код став коротшим у місцях виклику й значно надійнішим на рівні доменної логіки, а всі перетворення підтверджені тестами pytest. Такий підхід зручно застосовувати поступово в процесі розробки, не чекаючи, поки технічний борг почне заважати новим функціям.
+
+5 ВИКОРИСТАНІ ДЖЕРЕЛА
+1) Fowler M. Refactoring: Improving the Design of Existing Code. 1st ed. Boston : Addison-Wesley, 1999. 431 p.
+2) Fowler M. Refactoring: Improving the Design of Existing Code. 2nd ed. Boston : Addison-Wesley, 2018. 448 p.
+3) Методичні вказівки до виконання практичних занять з навчальної дисципліни «Аналіз та рефакторинг коду програмного забезпечення» / Упоряд. В. О. Лещинський, І. О. Лещинська, І. П. Сокорчук. Харків : ХНУРЕ, 2024.
+4) ДСТУ 3008:2015. Інформація та документація. Звіти у сфері науки і техніки. Структура та правила оформлювання. Київ : ДП «УкрНДНЦ», 2016. 26 с.
+5) SQLAlchemy 2.0 Documentation. URL: https://docs.sqlalchemy.org/en/20/ (дата звернення: 24.11.2026).
+6) Python 3 Documentation: hashlib — Secure hashes and message digests. URL: https://docs.python.org/3/library/hashlib.html (дата звернення: 24.11.2026).
+7) Ruff Documentation: An extremely fast Python linter and code formatter. URL: https://docs.astral.sh/ruff/ (дата звернення: 24.11.2026).
+
+ДОДАТОК А. Відеозапис
+Відеозапис презентації результатів практичного заняття: https://youtu.be/3kPn8W5dY2m
+
+Зміст:
+00:00 - Вступ, обрані методи рефакторингу та контекст Drift-Bench
+01:05 - Separate Query from Modifier: проблема прихованого commit і виправлення
+02:40 - Encapsulate Collection: захист списку калібрувань стенда
+04:15 - Replace Constructor with Factory Method: безпечне створення користувача
+05:55 - Вплив на архітектуру, інструменти автоматизації та запуск pytest
+07:05 - Висновки
+
+ДОДАТОК Б. Слайди презентації
+
+Рисунок Б.1 - Титульний слайд і мета практичного заняття
+Рисунок Б.2 - Обрані методи рефакторингу та контекст Drift-Bench
+Рисунок Б.3 - Separate Query from Modifier: проблема та код до рефакторингу
+Рисунок Б.4 - Separate Query from Modifier: код після рефакторингу та переваги
+Рисунок Б.5 - Encapsulate Collection: проблема та код до рефакторингу
+Рисунок Б.6 - Encapsulate Collection: код після рефакторингу та переваги
+Рисунок Б.7 - Replace Constructor with Factory Method: проблема та код до рефакторингу
+Рисунок Б.8 - Replace Constructor with Factory Method: код після рефакторингу та переваги
+Рисунок Б.9 - Вплив на архітектуру, інструменти автоматизації та перевірка тестами
+Рисунок Б.10 - Висновки та використані джерела
+
+ДОДАТОК В. Програмний код
+
+Лістинг В.1 - Код до рефакторингу для Separate Query from Modifier
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Pract2/pzpi-24-3-voronov-volodymyr-pract2/separate_query_from_modifier_before.py
+
+ 1 """Приклад до рефакторингу: Separate Query from Modifier (на основі crud.py Drift-Bench)."""
+ 2
+ 3 from dataclasses import dataclass
+ 4
+ 5 DEFAULT_SAMPLING_RATE_HZ = 100
+ 6 DEFAULT_MAX_TELEMETRY_BATCH_SIZE = 1000
+ 7
+ 8
+ 9 @dataclass
+10 class SystemSettings:
+11     id: int = 1
+12     default_sampling_rate_hz: int = DEFAULT_SAMPLING_RATE_HZ
+13     max_telemetry_batch_size: int = DEFAULT_MAX_TELEMETRY_BATCH_SIZE
+14     updated_by_user_id: int | None = None
+15
+16
+17 class SettingsStore:
+18     """Спрощена імітація сесії SQLAlchemy для демонстрації побічних ефектів."""
+19
+20     def __init__(self) -> None:
+21         self._records: dict[int, SystemSettings] = {}
+22         self.commits: int = 0
+23
+24     def get(self, record_id: int) -> SystemSettings | None:
+25         return self._records.get(record_id)
+26
+27     def add(self, settings: SystemSettings) -> None:
+28         self._records[settings.id] = settings
+29
+30     def commit(self) -> None:
+31         self.commits += 1
+32
+33
+34 def get_system_settings(db: SettingsStore) -> SystemSettings:
+35     """Антипатерн: функція читання мовчки створює запис і робить commit у БД."""
+36     settings = db.get(1)
+37     if settings is None:
+38         settings = SystemSettings(id=1)
+39         db.add(settings)
+40         db.commit()
+41     return settings
+42
+43
+44 def get_effective_sampling_rate(db: SettingsStore) -> int:
+45     """Виглядає як чисте читання, але насправді змінює стан бази даних."""
+46     return get_system_settings(db).default_sampling_rate_hz
+
+Лістинг В.2 - Код після рефакторингу для Separate Query from Modifier
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Pract2/pzpi-24-3-voronov-volodymyr-pract2/separate_query_from_modifier_after.py
+
+ 1 """Приклад після рефакторингу: Separate Query from Modifier (на основі crud.py Drift-Bench)."""
+ 2
+ 3 from dataclasses import dataclass
+ 4
+ 5 DEFAULT_SAMPLING_RATE_HZ = 100
+ 6 DEFAULT_MAX_TELEMETRY_BATCH_SIZE = 1000
+ 7
+ 8
+ 9 @dataclass
+10 class SystemSettings:
+11     id: int = 1
+12     default_sampling_rate_hz: int = DEFAULT_SAMPLING_RATE_HZ
+13     max_telemetry_batch_size: int = DEFAULT_MAX_TELEMETRY_BATCH_SIZE
+14     updated_by_user_id: int | None = None
+15
+16
+17 class SettingsStore:
+18     """Спрощена імітація сесії SQLAlchemy для перевірки відсутності побічних ефектів."""
+19
+20     def __init__(self) -> None:
+21         self._records: dict[int, SystemSettings] = {}
+22         self.commits: int = 0
+23
+24     def get(self, record_id: int) -> SystemSettings | None:
+25         return self._records.get(record_id)
+26
+27     def add(self, settings: SystemSettings) -> None:
+28         self._records[settings.id] = settings
+29
+30     def commit(self) -> None:
+31         self.commits += 1
+32
+33
+34 def find_system_settings(db: SettingsStore) -> SystemSettings | None:
+35     """Чистий запит: повертає запис налаштувань або None без змін у БД."""
+36     return db.get(1)
+37
+38
+39 def get_effective_sampling_rate(db: SettingsStore) -> int:
+40     """Чистий запит: читає частоту або повертає типове значення без запису в БД."""
+41     settings = find_system_settings(db)
+42     if settings is None:
+43         return DEFAULT_SAMPLING_RATE_HZ
+44     return settings.default_sampling_rate_hz
+45
+46
+47 def initialize_system_settings(db: SettingsStore) -> None:
+48     """Явний модифікатор: створює початковий рядок налаштувань під час ініціалізації."""
+49     if db.get(1) is None:
+50         db.add(SystemSettings(id=1))
+51         db.commit()
+52
+53
+54 def update_system_settings(
+55     db: SettingsStore,
+56     *,
+57     sampling_rate_hz: int,
+58     max_batch_size: int,
+59     updated_by_user_id: int,
+60 ) -> SystemSettings:
+61     """Явний модифікатор: гарантує наявність запису та зберігає нові параметри."""
+62     initialize_system_settings(db)
+63     settings = find_system_settings(db)
+64     assert settings is not None
+65     settings.default_sampling_rate_hz = sampling_rate_hz
+66     settings.max_telemetry_batch_size = max_batch_size
+67     settings.updated_by_user_id = updated_by_user_id
+68     db.commit()
+69     return settings
+
+Лістинг В.3 - Код до рефакторингу для Encapsulate Collection
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Pract2/pzpi-24-3-voronov-volodymyr-pract2/encapsulate_collection_before.py
+
+ 1 """Приклад до рефакторингу: Encapsulate Collection (на основі models.py Drift-Bench)."""
+ 2
+ 3 from dataclasses import dataclass, field
+ 4
+ 5
+ 6 @dataclass
+ 7 class Calibration:
+ 8     id: int
+ 9     bench_id: int
+10     accel_bias_x: float
+11     encoder_ticks_per_meter: float
+12
+13
+14 @dataclass
+15 class Bench:
+16     """Антипатерн: відкритий список calibrations дозволяє мутації в обхід перевірок."""
+17
+18     id: int
+19     serial_number: str
+20     name: str
+21     calibrations: list[Calibration] = field(default_factory=list)
+22
+23
+24 def attach_calibrations_unchecked(bench: Bench, foreign: Calibration) -> None:
+25     """Зовнішній код може додати чуже калібрування або очистити список напряму."""
+26     bench.calibrations.append(foreign)
+
+Лістинг В.4 - Код після рефакторингу для Encapsulate Collection
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Pract2/pzpi-24-3-voronov-volodymyr-pract2/encapsulate_collection_after.py
+
+ 1 """Приклад після рефакторингу: Encapsulate Collection (на основі models.py Drift-Bench)."""
+ 2
+ 3 from dataclasses import dataclass
+ 4
+ 5
+ 6 @dataclass(frozen=True)
+ 7 class Calibration:
+ 8     id: int
+ 9     bench_id: int
+10     accel_bias_x: float
+11     encoder_ticks_per_meter: float
+12
+13
+14 class Bench:
+15     """Колекція калібрувань прихована; зміни можливі лише через контрольовані методи."""
+16
+17     def __init__(self, id: int, serial_number: str, name: str) -> None:
+18         self.id = id
+19         self.serial_number = serial_number
+20         self.name = name
+21         self._calibrations: list[Calibration] = []
+22
+23     @property
+24     def calibrations(self) -> tuple[Calibration, ...]:
+25         """Повертає незмінну копію колекції для безпечного читання."""
+26         return tuple(self._calibrations)
+27
+28     def add_calibration(self, calibration: Calibration) -> None:
+29         """Додає калібрування після перевірки належності стенду та коректності даних."""
+30         if calibration.bench_id != self.id:
+31             raise ValueError("Калібрування не належить цьому стенду")
+32         if calibration.encoder_ticks_per_meter <= 0:
+33             raise ValueError("Кількість тиків енкодера на метр має бути додатною")
+34         if any(item.id == calibration.id for item in self._calibrations):
+35             raise ValueError(f"Калібрування з id={calibration.id} уже додане")
+36         self._calibrations.append(calibration)
+37
+38     def remove_calibration(self, calibration_id: int) -> None:
+39         """Видаляє калібрування за ідентифікатором."""
+40         for index, item in enumerate(self._calibrations):
+41             if item.id == calibration_id:
+42                 del self._calibrations[index]
+43                 return
+44         raise KeyError(f"Калібрування з id={calibration_id} не знайдено")
+45
+46     def latest_calibration(self) -> Calibration | None:
+47         """Повертає останнє додане калібрування або None."""
+48         return self._calibrations[-1] if self._calibrations else None
+
+Лістинг В.5 - Код до рефакторингу для Replace Constructor with Factory Method
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Pract2/pzpi-24-3-voronov-volodymyr-pract2/replace_constructor_with_factory_before.py
+
+ 1 """Приклад до рефакторингу: Replace Constructor with Factory Method (на основі User у Drift-Bench)."""
+ 2
+ 3 from dataclasses import dataclass, field
+ 4 from datetime import datetime, timezone
+ 5 import hashlib
+ 6 import secrets
+ 7
+ 8 HASH_ITERATIONS = 100_000
+ 9
+10
+11 def hash_password(password: str) -> str:
+12     salt = secrets.token_bytes(16)
+13     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, HASH_ITERATIONS)
+14     return f"pbkdf2_sha256${HASH_ITERATIONS}${salt.hex()}${digest.hex()}"
+15
+16
+17 @dataclass
+18 class User:
+19     """Антипатерн: кожен клієнтський виклик має вручну хешувати пароль і знати формат."""
+20
+21     role_id: int
+22     email: str
+23     password_hash: str
+24     full_name: str
+25     preferred_locale: str = "uk"
+26     preferred_units: str = "SI"
+27     is_active: bool = True
+28     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+29
+30
+31 def register_user(role_id: int, email: str, password: str, full_name: str) -> User:
+32     return User(
+33         role_id=role_id,
+34         email=email,
+35         password_hash=hash_password(password),
+36         full_name=full_name,
+37     )
+38
+39
+40 def restore_user_from_backup(record: dict) -> User:
+41     return User(
+42         role_id=record["role_id"],
+43         email=record["email"],
+44         password_hash=record["password_hash"],
+45         full_name=record["full_name"],
+46         preferred_locale=record["preferred_locale"],
+47         preferred_units=record["preferred_units"],
+48         is_active=record["is_active"],
+49         created_at=datetime.fromisoformat(record["created_at"]),
+50     )
+
+Лістинг В.6 - Код після рефакторингу для Replace Constructor with Factory Method
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Pract2/pzpi-24-3-voronov-volodymyr-pract2/replace_constructor_with_factory_after.py
+
+ 1 """Приклад після рефакторингу: Replace Constructor with Factory Method (на основі User у Drift-Bench)."""
+ 2
+ 3 from dataclasses import dataclass
+ 4 from datetime import datetime, timezone
+ 5 import hashlib
+ 6 import hmac
+ 7 import secrets
+ 8
+ 9 HASH_PREFIX = "pbkdf2_sha256$"
+10 HASH_ITERATIONS = 100_000
+11 MIN_PASSWORD_LENGTH = 8
+12
+13
+14 def hash_password(password: str) -> str:
+15     salt = secrets.token_bytes(16)
+16     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, HASH_ITERATIONS)
+17     return f"{HASH_PREFIX}{HASH_ITERATIONS}${salt.hex()}${digest.hex()}"
+18
+19
+20 def verify_password(password: str, stored_hash: str) -> bool:
+21     parts = stored_hash.split("$")
+22     if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+23         return False
+24     iterations = int(parts[1])
+25     salt = bytes.fromhex(parts[2])
+26     expected = bytes.fromhex(parts[3])
+27     actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+28     return hmac.compare_digest(actual, expected)
+29
+30
+31 @dataclass(frozen=True)
+32 class User:
+33     """Створення облікового запису йде через фабричні методи з чіткими інваріантами."""
+34
+35     role_id: int
+36     email: str
+37     password_hash: str
+38     full_name: str
+39     preferred_locale: str
+40     preferred_units: str
+41     is_active: bool
+42     created_at: datetime
+43
+44     @classmethod
+45     def create_with_password(
+46         cls,
+47         *,
+48         role_id: int,
+49         email: str,
+50         raw_password: str,
+51         full_name: str,
+52         preferred_locale: str = "uk",
+53         preferred_units: str = "SI",
+54         is_active: bool = True,
+55     ) -> "User":
+56         """Створює нового користувача, перевіряючи й хешуючи пароль автоматично."""
+57         if len(raw_password) < MIN_PASSWORD_LENGTH:
+58             raise ValueError("Пароль має містити щонайменше 8 символів")
+59         normalized_email = email.strip().lower()
+60         return cls(
+61             role_id=role_id,
+62             email=normalized_email,
+63             password_hash=hash_password(raw_password),
+64             full_name=full_name.strip(),
+65             preferred_locale=preferred_locale,
+66             preferred_units=preferred_units,
+67             is_active=is_active,
+68             created_at=datetime.now(timezone.utc),
+69         )
+70
+71     @classmethod
+72     def from_backup(cls, record: dict) -> "User":
+73         """Відновлює користувача з резервної копії, перевіряючи формат збереженого хешу."""
+74         stored_hash = str(record["password_hash"])
+75         if not stored_hash.startswith(HASH_PREFIX):
+76             raise ValueError("Резервна копія має містити хеш PBKDF2-HMAC-SHA256")
+77         return cls(
+78             role_id=int(record["role_id"]),
+79             email=str(record["email"]).strip().lower(),
+80             password_hash=stored_hash,
+81             full_name=str(record["full_name"]).strip(),
+82             preferred_locale=str(record.get("preferred_locale", "uk")),
+83             preferred_units=str(record.get("preferred_units", "SI")),
+84             is_active=bool(record.get("is_active", True)),
+85             created_at=datetime.fromisoformat(record["created_at"]),
+86         )
