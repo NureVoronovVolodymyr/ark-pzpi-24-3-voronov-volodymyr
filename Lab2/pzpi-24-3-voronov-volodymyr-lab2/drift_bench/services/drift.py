@@ -1,5 +1,6 @@
 """Business calculations for comparing inertial and encoder positions."""
 
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
 from math import isfinite, sqrt
@@ -13,42 +14,50 @@ class DriftCalculationError(ValueError):
 
 @dataclass(frozen=True)
 class DriftMetrics:
+    """Summary error metrics comparing integrated IMU position to encoder marks."""
+
     mean_abs_error_m: float
     max_drift_m: float
     rms_error_m: float
     total_distance_m: float
 
 
-def _interpolate(
-    points: Sequence[tuple[int, float]], timestamp_us: int
-) -> float:
-    for (left_time, left_value), (right_time, right_value) in zip(
-        points, points[1:]
-    ):
-        if left_time <= timestamp_us <= right_time:
-            if timestamp_us == left_time:
-                return left_value
-            if timestamp_us == right_time:
-                return right_value
-            fraction = (timestamp_us - left_time) / (right_time - left_time)
-            return left_value + fraction * (right_value - left_value)
-    if points and timestamp_us == points[-1][0]:
-        return points[-1][1]
-    raise DriftCalculationError("Measurement timestamps do not overlap")
+class _PiecewiseLinearSeries:
+    """Time-ordered scalar series with O(log N) linear interpolation."""
+
+    def __init__(self, points: Sequence[tuple[int, float]]) -> None:
+        self._timestamps = [timestamp for timestamp, _ in points]
+        self._values = [value for _, value in points]
+
+    @property
+    def last_timestamp(self) -> int:
+        return self._timestamps[-1]
+
+    def interpolate(self, timestamp_us: int) -> float:
+        if not self._timestamps:
+            raise DriftCalculationError("Measurement timestamps do not overlap")
+        if timestamp_us < self._timestamps[0] or timestamp_us > self._timestamps[-1]:
+            raise DriftCalculationError("Measurement timestamps do not overlap")
+
+        right_index = bisect_left(self._timestamps, timestamp_us)
+        if self._timestamps[right_index] == timestamp_us:
+            return self._values[right_index]
+
+        left_index = right_index - 1
+        left_time = self._timestamps[left_index]
+        right_time = self._timestamps[right_index]
+        fraction = (timestamp_us - left_time) / (right_time - left_time)
+        return self._values[left_index] + fraction * (
+            self._values[right_index] - self._values[left_index]
+        )
 
 
-def calculate_drift_metrics(
-    imu_samples: Sequence[models.ImuSample],
-    encoder_events: Sequence[models.EncoderEvent],
+def _validate_inputs(
+    samples: Sequence[models.ImuSample],
+    events: Sequence[models.EncoderEvent],
     calibration: models.Calibration,
-) -> DriftMetrics:
-    """Integrate calibrated X-axis acceleration and compare at encoder timestamps."""
-    samples = sorted(
-        (sample for sample in imu_samples if sample.checksum_valid),
-        key=lambda sample: sample.timestamp_us,
-    )
-    events = sorted(encoder_events, key=lambda event: event.timestamp_us)
-
+) -> list[tuple[int, float]]:
+    """Validate sample counts, finiteness, and timestamp uniqueness."""
     if len(samples) < 2:
         raise DriftCalculationError("At least two valid IMU samples are required")
     if len(events) < 2:
@@ -65,24 +74,15 @@ def calculate_drift_metrics(
         raise DriftCalculationError("IMU timestamps must be unique")
     if len({event.timestamp_us for event in events}) != len(events):
         raise DriftCalculationError("Encoder timestamps must be unique")
+    return sample_points
 
-    start_time_us = events[0].timestamp_us
-    if not samples[0].timestamp_us <= start_time_us < samples[-1].timestamp_us:
-        raise DriftCalculationError("Encoder start must be inside the IMU time range")
 
-    calibrated_acceleration = [
-        (timestamp, acceleration - calibration.accel_bias_x)
-        for timestamp, acceleration in sample_points
-    ]
-    initial_acceleration = _interpolate(calibrated_acceleration, start_time_us)
-    integration_points = [(start_time_us, initial_acceleration)]
-    integration_points.extend(
-        point for point in calibrated_acceleration if point[0] > start_time_us
-    )
-    if len(integration_points) < 2:
-        raise DriftCalculationError("Not enough IMU data after the encoder start")
-
-    initial_position = events[0].position_m
+def _integrate_positions(
+    integration_points: Sequence[tuple[int, float]],
+    initial_position: float,
+) -> list[tuple[int, float]]:
+    """Double-integrate acceleration using the trapezoidal rule."""
+    start_time_us = integration_points[0][0]
     positions = [(start_time_us, initial_position)]
     velocity = 0.0
     position = initial_position
@@ -99,10 +99,46 @@ def calculate_drift_metrics(
         previous_time = timestamp_us
         previous_acceleration = acceleration
 
+    return positions
+
+
+def calculate_drift_metrics(
+    imu_samples: Sequence[models.ImuSample],
+    encoder_events: Sequence[models.EncoderEvent],
+    calibration: models.Calibration,
+) -> DriftMetrics:
+    """Integrate calibrated X-axis acceleration and compare at encoder timestamps."""
+    samples = sorted(
+        (sample for sample in imu_samples if sample.checksum_valid),
+        key=lambda sample: sample.timestamp_us,
+    )
+    events = sorted(encoder_events, key=lambda event: event.timestamp_us)
+    sample_points = _validate_inputs(samples, events, calibration)
+
+    start_time_us = events[0].timestamp_us
+    if not samples[0].timestamp_us <= start_time_us < samples[-1].timestamp_us:
+        raise DriftCalculationError("Encoder start must be inside the IMU time range")
+
+    calibrated_acceleration = [
+        (timestamp, acceleration - calibration.accel_bias_x)
+        for timestamp, acceleration in sample_points
+    ]
+    accel_series = _PiecewiseLinearSeries(calibrated_acceleration)
+    initial_acceleration = accel_series.interpolate(start_time_us)
+    integration_points = [(start_time_us, initial_acceleration)]
+    integration_points.extend(
+        point for point in calibrated_acceleration if point[0] > start_time_us
+    )
+    if len(integration_points) < 2:
+        raise DriftCalculationError("Not enough IMU data after the encoder start")
+
+    position_series = _PiecewiseLinearSeries(
+        _integrate_positions(integration_points, events[0].position_m)
+    )
     comparable_events = [
         event
         for event in events
-        if start_time_us <= event.timestamp_us <= positions[-1][0]
+        if start_time_us <= event.timestamp_us <= position_series.last_timestamp
     ]
     if len(comparable_events) < 2:
         raise DriftCalculationError(
@@ -110,7 +146,7 @@ def calculate_drift_metrics(
         )
 
     errors = [
-        _interpolate(positions, event.timestamp_us) - event.position_m
+        position_series.interpolate(event.timestamp_us) - event.position_m
         for event in comparable_events
     ]
     absolute_errors = [abs(error) for error in errors]

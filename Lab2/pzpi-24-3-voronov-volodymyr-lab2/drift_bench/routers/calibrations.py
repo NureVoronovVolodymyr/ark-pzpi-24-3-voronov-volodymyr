@@ -1,3 +1,5 @@
+"""Маршрути REST API для керування калібруваннями випробувальних стендів."""
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
@@ -24,6 +26,7 @@ def list_calibrations(
     limit: int = 100,
     db: Session = Depends(get_db),
 ):
+    """Повертає список калібрувань із опціональним фільтром за стендом."""
     return crud.get_calibrations(db, bench_id=bench_id, skip=skip, limit=limit)
 
 
@@ -39,6 +42,7 @@ def create_calibration(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """Зберігає новий набір калібрувальних коефіцієнтів для стенда."""
     if payload.created_by is None:
         payload = payload.model_copy(update={"created_by": current_user.id})
     if crud.get_bench(db, payload.bench_id) is None:
@@ -69,6 +73,7 @@ def create_calibration(
 def get_calibration(
     calibration_id: int, request: Request, db: Session = Depends(get_db)
 ):
+    """Повертає параметри калібрування за ідентифікатором."""
     calibration = crud.get_calibration(db, calibration_id)
     if calibration is None:
         raise HTTPException(
@@ -93,6 +98,7 @@ def update_calibration(
     request: Request,
     db: Session = Depends(get_db),
 ):
+    """Оновлює коефіцієнти наявного калібрування."""
     calibration = crud.get_calibration(db, calibration_id)
     if calibration is None:
         raise HTTPException(
@@ -126,6 +132,7 @@ def update_calibration(
 def delete_calibration(
     calibration_id: int, request: Request, db: Session = Depends(get_db)
 ):
+    """Видаляє калібрування з бази даних."""
     calibration = crud.get_calibration(db, calibration_id)
     if calibration is None:
         raise HTTPException(
