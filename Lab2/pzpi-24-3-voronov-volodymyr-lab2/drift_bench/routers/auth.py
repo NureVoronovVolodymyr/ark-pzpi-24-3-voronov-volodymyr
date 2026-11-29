@@ -1,4 +1,4 @@
-"""Authentication endpoints for issuing access tokens."""
+"""Маршрути автентифікації для видачі короткострокових JWT-токенів доступу."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 import crud
 import schemas
 from database import get_db
+from utils.messages import get_message
 from utils.security import verify_password
 from utils.tokens import (
     ACCESS_TOKEN_LIFETIME_SECONDS,
@@ -22,7 +23,8 @@ def create_token(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.AccessTokenRead:
-    """Authenticate an active account and return a short-lived bearer token."""
+    """Автентифікує активний обліковий запис і повертає Bearer-токен."""
+    accept_language = request.headers.get("accept-language")
     user = crud.get_user_by_email(db, str(payload.email))
     if user is None or not user.is_active or not verify_password(
         payload.password, user.password_hash
@@ -37,7 +39,7 @@ def create_token(
         )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
+            detail=get_message("auth_invalid_credentials", accept_language),
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -46,7 +48,7 @@ def create_token(
     except TokenConfigurationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Access-token signing is not configured",
+            detail=get_message("auth_signing_unconfigured", accept_language),
         ) from exc
 
     crud.create_auth_log(

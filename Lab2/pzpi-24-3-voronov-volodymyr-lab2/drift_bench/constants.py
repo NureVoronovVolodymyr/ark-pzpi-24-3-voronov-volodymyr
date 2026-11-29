@@ -34,6 +34,8 @@ class Locale(str, Enum):
 
 class UnitSystem(str, Enum):
     SI = "SI"
+    IMPERIAL = "IMPERIAL"
+    US = "US"
 
 
 DEFAULT_LOCALE = Locale.UK.value

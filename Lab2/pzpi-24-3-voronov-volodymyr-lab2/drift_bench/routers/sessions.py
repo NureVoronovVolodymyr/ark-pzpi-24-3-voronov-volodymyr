@@ -1,5 +1,7 @@
 """Маршрути REST API для управління експериментальними сесіями."""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
@@ -9,7 +11,8 @@ import schemas
 from constants import RoleName
 from database import get_db
 from utils.auth import get_current_user, require_roles
-from utils.messages import get_message
+from utils.i18n import locale_sort_key
+from utils.messages import get_message, resolve_locale
 
 router = APIRouter(
     prefix="/sessions",
@@ -25,12 +28,25 @@ SESSION_WRITE_ROLES = (
 
 @router.get("", response_model=list[schemas.ExperimentSessionRead])
 def list_sessions(
+    request: Request,
     bench_id: int | None = None,
+    sort_by: Literal["started_at", "title"] = "started_at",
     skip: int = 0,
     limit: int = 100,
+    current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Повертає перелік експериментальних сесій із опціональним фільтром за стендом."""
+    """Повертає перелік експериментальних сесій із опціональним фільтром і локалізованим сортуванням."""
+    if sort_by == "title":
+        locale = resolve_locale(
+            request.headers.get("accept-language"),
+            fallback=current_user.preferred_locale,
+        )
+        all_sessions = crud.get_sessions(
+            db, bench_id=bench_id, skip=0, limit=None
+        )
+        all_sessions.sort(key=lambda item: locale_sort_key(item.title, locale))
+        return all_sessions[skip : skip + limit]
     return crud.get_sessions(db, bench_id=bench_id, skip=skip, limit=limit)
 
 
@@ -77,7 +93,10 @@ def create_session(
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot create a session for another user",
+            detail=get_message(
+                "session_other_user_create",
+                request.headers.get("accept-language"),
+            ),
         )
     if not user_exists:
         raise HTTPException(
@@ -158,7 +177,10 @@ def update_session(
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot assign a session to another user",
+            detail=get_message(
+                "session_other_user_assign",
+                request.headers.get("accept-language"),
+            ),
         )
 
     # Визначаємо результуючі bench_id та calibration_id з урахуванням явно переданих полів

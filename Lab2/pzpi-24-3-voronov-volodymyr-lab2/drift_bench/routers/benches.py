@@ -1,5 +1,7 @@
 """Маршрути REST API для управління випробувальними стендами."""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -10,7 +12,8 @@ import schemas
 from constants import RoleName
 from database import get_db
 from utils.auth import get_current_user, require_roles
-from utils.messages import get_message
+from utils.i18n import locale_sort_key
+from utils.messages import get_message, resolve_locale
 
 router = APIRouter(
     prefix="/benches", tags=["Benches"], dependencies=[Depends(get_current_user)]
@@ -19,8 +22,23 @@ BENCH_ADMIN_ROLES = (RoleName.BUSINESS_ADMIN, RoleName.SYS_ADMIN)
 
 
 @router.get("", response_model=list[schemas.BenchRead])
-def list_benches(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
-    """Повертає перелік зареєстрованих апаратних стендів."""
+def list_benches(
+    request: Request,
+    sort_by: Literal["id", "name"] = "id",
+    skip: int = 0,
+    limit: int = 100,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Повертає перелік зареєстрованих апаратних стендів із підтримкою локалізованого сортування."""
+    if sort_by == "name":
+        locale = resolve_locale(
+            request.headers.get("accept-language"),
+            fallback=current_user.preferred_locale,
+        )
+        all_benches = crud.get_benches(db, skip=0, limit=None)
+        all_benches.sort(key=lambda item: locale_sort_key(item.name, locale))
+        return all_benches[skip : skip + limit]
     return crud.get_benches(db, skip=skip, limit=limit)
 
 

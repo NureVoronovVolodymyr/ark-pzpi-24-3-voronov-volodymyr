@@ -1,6 +1,6 @@
 """Операції доступу до даних (CRUD) через SQLAlchemy 2.0 ORM."""
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 import models
@@ -88,6 +88,17 @@ def update_user(
     return user
 
 
+def count_active_users_with_role(db: Session, role_name: str) -> int:
+    """Повертає кількість активних користувачів із заданою назвою ролі."""
+    stmt = (
+        select(func.count())
+        .select_from(models.User)
+        .join(models.Role, models.User.role_id == models.Role.id)
+        .where(models.Role.name == role_name, models.User.is_active.is_(True))
+    )
+    return int(db.scalar(stmt) or 0)
+
+
 def delete_user(db: Session, user: models.User) -> None:
     """Видаляє користувача та очищає IP у пов'язаних записах аудиту."""
     db.execute(
@@ -145,9 +156,13 @@ def create_auth_log(db: Session, payload: schemas.AuthLogCreate) -> models.AuthL
     return log_entry
 
 
-def get_benches(db: Session, skip: int = 0, limit: int = 100) -> list[models.Bench]:
+def get_benches(
+    db: Session, skip: int = 0, limit: int | None = 100
+) -> list[models.Bench]:
     """Повертає перелік зареєстрованих стендів."""
-    stmt = select(models.Bench).offset(skip).limit(limit)
+    stmt = select(models.Bench).offset(skip)
+    if limit is not None:
+        stmt = stmt.limit(limit)
     return list(db.scalars(stmt).all())
 
 
@@ -228,7 +243,10 @@ def delete_calibration(db: Session, calibration: models.Calibration) -> None:
 
 
 def get_sessions(
-    db: Session, bench_id: int | None = None, skip: int = 0, limit: int = 100
+    db: Session,
+    bench_id: int | None = None,
+    skip: int = 0,
+    limit: int | None = 100,
 ) -> list[models.ExperimentSession]:
     """Повертає список експериментальних сесій від новіших до старіших."""
     stmt = select(models.ExperimentSession).order_by(
@@ -236,8 +254,56 @@ def get_sessions(
     )
     if bench_id is not None:
         stmt = stmt.where(models.ExperimentSession.bench_id == bench_id)
-    stmt = stmt.offset(skip).limit(limit)
+    stmt = stmt.offset(skip)
+    if limit is not None:
+        stmt = stmt.limit(limit)
     return list(db.scalars(stmt).all())
+
+
+def get_sessions_by_user(
+    db: Session, user_id: int
+) -> list[models.ExperimentSession]:
+    """Повертає всі експериментальні сесії, створені заданим користувачем."""
+    stmt = (
+        select(models.ExperimentSession)
+        .where(models.ExperimentSession.user_id == user_id)
+        .order_by(models.ExperimentSession.started_at.desc())
+    )
+    return list(db.scalars(stmt).all())
+
+
+def get_session_telemetry_counts(
+    db: Session, session_id: int
+) -> tuple[int, int, int]:
+    """Повертає загальну та валідну кількість відліків IMU і кількість подій енкодера."""
+    imu_total = int(
+        db.scalar(
+            select(func.count())
+            .select_from(models.ImuSample)
+            .where(models.ImuSample.session_id == session_id)
+        )
+        or 0
+    )
+    imu_valid = int(
+        db.scalar(
+            select(func.count())
+            .select_from(models.ImuSample)
+            .where(
+                models.ImuSample.session_id == session_id,
+                models.ImuSample.checksum_valid.is_(True),
+            )
+        )
+        or 0
+    )
+    encoder_total = int(
+        db.scalar(
+            select(func.count())
+            .select_from(models.EncoderEvent)
+            .where(models.EncoderEvent.session_id == session_id)
+        )
+        or 0
+    )
+    return imu_total, imu_valid, encoder_total
 
 
 def get_session(db: Session, session_id: int) -> models.ExperimentSession | None:

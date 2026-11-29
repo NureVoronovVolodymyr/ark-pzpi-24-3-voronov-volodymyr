@@ -12,13 +12,13 @@ from pydantic import (
 
 from constants import (
     DEFAULT_BENCH_STATUS,
-    DEFAULT_LOCALE,
     DEFAULT_SESSION_STATUS,
-    DEFAULT_UNITS,
     BenchStatus,
     EncoderEventType,
+    Locale,
     RoleName,
     SessionStatus,
+    UnitSystem,
 )
 
 
@@ -52,8 +52,8 @@ class UserBase(BaseModel):
     role_id: int
     email: EmailStr
     full_name: str = Field(..., min_length=2, max_length=150)
-    preferred_locale: str = Field(default=DEFAULT_LOCALE, max_length=10)
-    preferred_units: str = Field(default=DEFAULT_UNITS, max_length=10)
+    preferred_locale: Locale = Locale.UK
+    preferred_units: UnitSystem = UnitSystem.SI
     is_active: bool = True
 
 
@@ -65,8 +65,8 @@ class UserUpdate(BaseModel):
     role_id: int | None = None
     email: EmailStr | None = None
     full_name: str | None = Field(default=None, min_length=2, max_length=150)
-    preferred_locale: str | None = Field(default=None, max_length=10)
-    preferred_units: str | None = Field(default=None, max_length=10)
+    preferred_locale: Locale | None = None
+    preferred_units: UnitSystem | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
 
@@ -91,6 +91,15 @@ class UserRead(UserBase):
     id: int
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class UserPersonalDataExport(BaseModel):
+    """Експорт персональних даних облікового запису користувача за принципами GDPR."""
+
+    exported_at: datetime
+    user: UserRead
+    sessions: list["ExperimentSessionRead"]
+    auth_logs: list["AuthLogRead"]
 
 
 class LoginRequest(BaseModel):
@@ -286,6 +295,33 @@ class DriftAnalysisRead(DriftAnalysisCreate):
     session_id: int
     calculated_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class DriftReportRead(BaseModel):
+    """Інтернаціоналізований підсумковий протокол випробувального прогону."""
+
+    session_id: int
+    session_title: str
+    bench_id: int
+    locale: Locale
+    text_direction: Literal["ltr", "rtl"]
+    timezone: str
+    unit_system: UnitSystem
+    distance_unit: str
+    calculated_at_utc: datetime
+    calculated_at_local: datetime
+    calculated_at_formatted: str
+    imu_samples_total: int
+    imu_samples_valid: int
+    encoder_events_total: int
+    mean_abs_error: float | None
+    max_drift: float
+    rms_error: float
+    total_distance: float
+    mean_abs_error_m: float | None
+    max_drift_m: float
+    rms_error_m: float
+    total_distance_m: float
 
 
 class SystemSettingsRead(BaseModel):
