@@ -299,3 +299,31 @@ class DriftAnalysis(Base):
     session: Mapped["ExperimentSession"] = relationship(
         "ExperimentSession", back_populates="drift_analysis"
     )
+
+
+class TlsCertificate(Base):
+    """Реєстр публічних X.509 TLS-сертифікатів для контролю строку дії та адміністрування."""
+
+    __tablename__ = "tls_certificates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    issuer: Mapped[str] = mapped_column(String(255), nullable=False)
+    serial_number: Mapped[str] = mapped_column(String(128), nullable=False)
+    fingerprint_sha256: Mapped[str] = mapped_column(
+        String(64), unique=True, nullable=False
+    )
+    not_before: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    not_after: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    uploaded_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )

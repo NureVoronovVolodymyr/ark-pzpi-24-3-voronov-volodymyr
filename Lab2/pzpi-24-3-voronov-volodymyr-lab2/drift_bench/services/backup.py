@@ -9,6 +9,16 @@ from sqlalchemy.orm import Session
 import models
 import schemas
 
+POSTGRES_SEQUENCE_TABLES = (
+    "benches",
+    "calibrations",
+    "experiment_sessions",
+    "imu_samples",
+    "encoder_events",
+    "drift_analyses",
+    "tls_certificates",
+)
+
 
 class BackupConflictError(RuntimeError):
     """Raised when a backup cannot be restored into the current database state."""
@@ -23,7 +33,8 @@ def _ensure_unique(values: Sequence[Hashable], collection: str) -> None:
         raise InvalidBackupError(f"Backup contains duplicate values in {collection}")
 
 
-def _validate_backup(backup: schemas.AdminBackup) -> None:
+def _validate_unique_keys(backup: schemas.AdminBackup) -> None:
+    """Ensure all primary and unique keys in the snapshot are positive and unique."""
     collections = (
         ("roles", [role.id for role in backup.roles]),
         ("users", [user.id for user in backup.users]),
@@ -34,6 +45,7 @@ def _validate_backup(backup: schemas.AdminBackup) -> None:
         ("imu_samples", [sample.id for sample in backup.imu_samples]),
         ("encoder_events", [event.id for event in backup.encoder_events]),
         ("drift_analyses", [analysis.id for analysis in backup.drift_analyses]),
+        ("tls_certificates", [cert.id for cert in backup.tls_certificates]),
     )
     for collection_name, ids in collections:
         _ensure_unique(ids, f"{collection_name}.id")
@@ -49,7 +61,17 @@ def _validate_backup(backup: schemas.AdminBackup) -> None:
         [analysis.session_id for analysis in backup.drift_analyses],
         "drift_analyses.session_id",
     )
+    _ensure_unique(
+        [cert.name for cert in backup.tls_certificates], "tls_certificates.name"
+    )
+    _ensure_unique(
+        [cert.fingerprint_sha256 for cert in backup.tls_certificates],
+        "tls_certificates.fingerprint_sha256",
+    )
 
+
+def _validate_references(backup: schemas.AdminBackup) -> None:
+    """Verify foreign-key integrity and bench-calibration consistency inside the snapshot."""
     role_ids = {role.id for role in backup.roles}
     user_ids = {user.id for user in backup.users}
     bench_ids = {bench.id for bench in backup.benches}
@@ -98,6 +120,17 @@ def _validate_backup(backup: schemas.AdminBackup) -> None:
         and backup.system_settings.updated_by_user_id not in user_ids
     ):
         raise InvalidBackupError("Backup settings refer to a missing user")
+    for certificate in backup.tls_certificates:
+        if (
+            certificate.uploaded_by_user_id is not None
+            and certificate.uploaded_by_user_id not in user_ids
+        ):
+            raise InvalidBackupError("Backup certificate refers to a missing user")
+
+
+def _validate_backup(backup: schemas.AdminBackup) -> None:
+    _validate_unique_keys(backup)
+    _validate_references(backup)
 
 
 def create_backup(db: Session) -> schemas.AdminBackup:
@@ -155,12 +188,19 @@ def create_backup(db: Session) -> schemas.AdminBackup:
                 select(models.DriftAnalysis).order_by(models.DriftAnalysis.id)
             ).all()
         ],
+        tls_certificates=[
+            schemas.TlsCertificateBackup.model_validate(certificate)
+            for certificate in db.scalars(
+                select(models.TlsCertificate).order_by(models.TlsCertificate.id)
+            ).all()
+        ],
     )
 
 
 def _ensure_bootstrap_only(
     db: Session, current_user: models.User
 ) -> models.Role:
+    """Confirm the target DB holds only the bootstrap sys_admin and no domain rows."""
     users = list(db.scalars(select(models.User)).all())
     roles = list(db.scalars(select(models.Role)).all())
     if (
@@ -178,6 +218,7 @@ def _ensure_bootstrap_only(
         models.ImuSample,
         models.EncoderEvent,
         models.DriftAnalysis,
+        models.TlsCertificate,
     ):
         if db.scalar(select(model.id).limit(1)) is not None:
             raise BackupConflictError
@@ -193,15 +234,12 @@ def _ensure_bootstrap_only(
     return roles[0]
 
 
-def restore_backup(
+def _restore_roles_and_users(
     db: Session,
     backup: schemas.AdminBackup,
-    current_user: models.User,
-) -> schemas.AdminBackupImportResult:
-    """Imports a snapshot only into a database holding the bootstrap admin."""
-    _validate_backup(backup)
-    bootstrap_role = _ensure_bootstrap_only(db, current_user)
-
+    bootstrap_role: models.Role,
+) -> dict[int, int]:
+    """Insert or reconcile roles and users, returning old-to-new user ID mapping."""
     roles_by_name = {bootstrap_role.name: bootstrap_role}
     role_id_map: dict[int, int] = {}
     for backup_role in backup.roles:
@@ -236,8 +274,8 @@ def restore_backup(
                 email=email,
                 password_hash=backup_user.password_hash,
                 full_name=backup_user.full_name,
-                preferred_locale=backup_user.preferred_locale,
-                preferred_units=backup_user.preferred_units,
+                preferred_locale=backup_user.preferred_locale.value,
+                preferred_units=backup_user.preferred_units.value,
                 is_active=backup_user.is_active,
                 created_at=backup_user.created_at,
             )
@@ -246,22 +284,39 @@ def restore_backup(
             users_by_email[email] = user
         user_id_map[backup_user.id] = user.id
 
-    settings_imported = backup.system_settings is not None
-    if backup.system_settings is not None:
-        source_settings = backup.system_settings
-        settings = db.get(models.SystemSettings, 1)
-        if settings is None:
-            settings = models.SystemSettings(id=1)
-            db.add(settings)
-        settings.default_sampling_rate_hz = source_settings.default_sampling_rate_hz
-        settings.max_telemetry_batch_size = source_settings.max_telemetry_batch_size
-        settings.updated_at = source_settings.updated_at
-        settings.updated_by_user_id = (
-            user_id_map.get(source_settings.updated_by_user_id)
-            if source_settings.updated_by_user_id is not None
-            else None
-        )
+    return user_id_map
 
+
+def _restore_system_settings(
+    db: Session,
+    source_settings: schemas.SystemSettingsRead | None,
+    user_id_map: dict[int, int],
+) -> bool:
+    """Restore singleton system settings if present in the snapshot."""
+    if source_settings is None:
+        return False
+
+    settings = db.get(models.SystemSettings, 1)
+    if settings is None:
+        settings = models.SystemSettings(id=1)
+        db.add(settings)
+    settings.default_sampling_rate_hz = source_settings.default_sampling_rate_hz
+    settings.max_telemetry_batch_size = source_settings.max_telemetry_batch_size
+    settings.updated_at = source_settings.updated_at
+    settings.updated_by_user_id = (
+        user_id_map.get(source_settings.updated_by_user_id)
+        if source_settings.updated_by_user_id is not None
+        else None
+    )
+    return True
+
+
+def _restore_domain_records(
+    db: Session,
+    backup: schemas.AdminBackup,
+    user_id_map: dict[int, int],
+) -> None:
+    """Restore audit logs, benches, calibrations, sessions, telemetry, and drift metrics."""
     for log in backup.auth_logs:
         db.add(
             models.AuthLog(
@@ -370,23 +425,56 @@ def restore_backup(
                 calculated_at=analysis.calculated_at,
             )
         )
-
-    if db.get_bind().dialect.name == "postgresql":
-        for table_name in (
-            "benches",
-            "calibrations",
-            "experiment_sessions",
-            "imu_samples",
-            "encoder_events",
-            "drift_analyses",
-        ):
-            db.execute(
-                text(
-                    f"SELECT setval(pg_get_serial_sequence('{table_name}', 'id'), "
-                    f"COALESCE((SELECT MAX(id) FROM {table_name}), 1), "
-                    f"EXISTS(SELECT 1 FROM {table_name}))"
-                )
+    for certificate in backup.tls_certificates:
+        db.add(
+            models.TlsCertificate(
+                id=certificate.id,
+                name=certificate.name,
+                subject=certificate.subject,
+                issuer=certificate.issuer,
+                serial_number=certificate.serial_number,
+                fingerprint_sha256=certificate.fingerprint_sha256,
+                not_before=certificate.not_before,
+                not_after=certificate.not_after,
+                is_active=certificate.is_active,
+                uploaded_by_user_id=(
+                    user_id_map.get(certificate.uploaded_by_user_id)
+                    if certificate.uploaded_by_user_id is not None
+                    else None
+                ),
+                created_at=certificate.created_at,
             )
+        )
+
+
+def _sync_postgres_sequences(db: Session, tables: Sequence[str]) -> None:
+    """Advance PostgreSQL serial sequences after explicit-ID inserts."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+
+    for table_name in tables:
+        db.execute(
+            text(
+                f"SELECT setval(pg_get_serial_sequence('{table_name}', 'id'), "
+                f"COALESCE((SELECT MAX(id) FROM {table_name}), 1), "
+                f"EXISTS(SELECT 1 FROM {table_name}))"
+            )
+        )
+
+
+def restore_backup(
+    db: Session,
+    backup: schemas.AdminBackup,
+    current_user: models.User,
+) -> schemas.AdminBackupImportResult:
+    """Imports a snapshot only into a database holding the bootstrap admin."""
+    _validate_backup(backup)
+    bootstrap_role = _ensure_bootstrap_only(db, current_user)
+
+    user_id_map = _restore_roles_and_users(db, backup, bootstrap_role)
+    settings_imported = _restore_system_settings(db, backup.system_settings, user_id_map)
+    _restore_domain_records(db, backup, user_id_map)
+    _sync_postgres_sequences(db, POSTGRES_SEQUENCE_TABLES)
 
     db.commit()
     return schemas.AdminBackupImportResult(
@@ -400,4 +488,5 @@ def restore_backup(
         imu_samples_imported=len(backup.imu_samples),
         encoder_events_imported=len(backup.encoder_events),
         drift_analyses_imported=len(backup.drift_analyses),
+        tls_certificates_imported=len(backup.tls_certificates),
     )

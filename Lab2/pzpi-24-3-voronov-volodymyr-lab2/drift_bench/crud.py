@@ -529,3 +529,75 @@ def delete_drift_analysis(db: Session, analysis: models.DriftAnalysis) -> None:
     """Видаляє запис аналізу дрейфу."""
     db.delete(analysis)
     db.commit()
+
+
+def get_tls_certificates(
+    db: Session, skip: int = 0, limit: int = 100
+) -> list[models.TlsCertificate]:
+    """Повертає перелік зареєстрованих TLS-сертифікатів у порядку строку дії."""
+    stmt = (
+        select(models.TlsCertificate)
+        .order_by(models.TlsCertificate.not_after.asc())
+        .offset(skip)
+        .limit(limit)
+    )
+    return list(db.scalars(stmt).all())
+
+
+def get_tls_certificate(
+    db: Session, certificate_id: int
+) -> models.TlsCertificate | None:
+    """Шукає TLS-сертифікат за ідентифікатором."""
+    return db.get(models.TlsCertificate, certificate_id)
+
+
+def create_tls_certificate(
+    db: Session,
+    *,
+    name: str,
+    subject: str,
+    issuer: str,
+    serial_number: str,
+    fingerprint_sha256: str,
+    not_before,
+    not_after,
+    is_active: bool,
+    uploaded_by_user_id: int | None,
+) -> models.TlsCertificate:
+    """Реєструє метадані X.509 TLS-сертифіката у базі даних."""
+    certificate = models.TlsCertificate(
+        name=name,
+        subject=subject,
+        issuer=issuer,
+        serial_number=serial_number,
+        fingerprint_sha256=fingerprint_sha256,
+        not_before=not_before,
+        not_after=not_after,
+        is_active=is_active,
+        uploaded_by_user_id=uploaded_by_user_id,
+    )
+    db.add(certificate)
+    db.commit()
+    db.refresh(certificate)
+    return certificate
+
+
+def update_tls_certificate(
+    db: Session,
+    certificate: models.TlsCertificate,
+    payload: schemas.TlsCertificateUpdate,
+) -> models.TlsCertificate:
+    """Оновлює назву або статус активності TLS-сертифіката."""
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(certificate, field, value)
+    db.commit()
+    db.refresh(certificate)
+    return certificate
+
+
+def delete_tls_certificate(
+    db: Session, certificate: models.TlsCertificate
+) -> None:
+    """Видаляє запис TLS-сертифіката з реєстру."""
+    db.delete(certificate)
+    db.commit()

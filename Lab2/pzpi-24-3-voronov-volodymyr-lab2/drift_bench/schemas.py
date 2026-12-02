@@ -355,6 +355,49 @@ class AdminOverview(BaseModel):
     imu_samples_total: int
     encoder_events_total: int
     auth_events_last_24h: int
+    certificates_total: int = 0
+    certificates_expiring_soon: int = 0
+
+
+class TlsCertificateCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    pem_certificate: str = Field(..., min_length=64, max_length=32768)
+    is_active: bool = True
+
+
+class TlsCertificateUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    is_active: bool | None = None
+
+    @model_validator(mode="after")
+    def require_nonempty_nonnull_update(self) -> "TlsCertificateUpdate":
+        if not self.model_fields_set:
+            raise ValueError("At least one certificate field must be provided")
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("Certificate fields cannot be null")
+        return self
+
+
+class TlsCertificateBackup(BaseModel):
+    id: int
+    name: str
+    subject: str
+    issuer: str
+    serial_number: str
+    fingerprint_sha256: str
+    not_before: datetime
+    not_after: datetime
+    is_active: bool
+    uploaded_by_user_id: int | None
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TlsCertificateRead(TlsCertificateBackup):
+    status: Literal[
+        "active", "expiring_soon", "expired", "not_yet_valid", "inactive"
+    ]
+    days_remaining: int
 
 
 class AdminBackupUser(UserRead):
@@ -378,6 +421,7 @@ class AdminBackup(BaseModel):
     imu_samples: list[ImuSampleRead]
     encoder_events: list[EncoderEventRead]
     drift_analyses: list[DriftAnalysisRead]
+    tls_certificates: list[TlsCertificateBackup] = Field(default_factory=list)
 
 
 class AdminBackupImportResult(BaseModel):
@@ -391,3 +435,4 @@ class AdminBackupImportResult(BaseModel):
     imu_samples_imported: int
     encoder_events_imported: int
     drift_analyses_imported: int
+    tls_certificates_imported: int = 0
