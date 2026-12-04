@@ -1,5 +1,6 @@
 """Автоматичні інтеграційні тести REST API та обмежень цілісності БД Drift-Bench."""
 
+import subprocess
 from unittest.mock import Mock
 
 import pytest
@@ -807,3 +808,354 @@ def test_drift_calculation_requires_synchronized_data(client: TestClient):
     )
 
     assert response.status_code == 422
+
+
+def _generate_self_signed_pem(common_name: str, days: int) -> str:
+    completed = subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-keyout",
+            "/dev/null",
+            "-nodes",
+            "-days",
+            str(days),
+            "-subj",
+            f"/CN={common_name}/O=DriftBench",
+        ],
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    return completed.stdout.decode("utf-8")
+
+
+def test_localized_auth_and_rbac_errors(client: TestClient):
+    bad_login = client.post(
+        "/api/v1/auth/token",
+        json={
+            "email": "test.admin@driftbench.ua",
+            "password": "WrongPassword123",
+        },
+        headers={"Accept-Language": "uk"},
+    )
+    assert bad_login.status_code == 401
+    assert bad_login.json() == {"detail": "Невірна електронна адреса або пароль"}
+
+    missing_token = client.get(
+        "/api/v1/users",
+        headers={"Authorization": "", "Accept-Language": "uk-UA,uk;q=0.9"},
+    )
+    assert missing_token.status_code == 401
+    assert missing_token.json() == {"detail": "Потрібен токен доступу Bearer"}
+
+    role_resp = client.post(
+        "/api/v1/roles", json={"name": "researcher", "description": "Researcher"}
+    )
+    assert role_resp.status_code == 201
+    user_resp = client.post(
+        "/api/v1/users",
+        json={
+            "role_id": role_resp.json()["id"],
+            "email": "uk.researcher@driftbench.ua",
+            "password": "StrongPassword123",
+            "full_name": "Олег Кравченко",
+        },
+    )
+    assert user_resp.status_code == 201
+    token_resp = client.post(
+        "/api/v1/auth/token",
+        json={
+            "email": "uk.researcher@driftbench.ua",
+            "password": "StrongPassword123",
+        },
+    )
+    assert token_resp.status_code == 200
+    researcher_headers = {
+        "Authorization": f"Bearer {token_resp.json()['access_token']}",
+        "Accept-Language": "uk",
+    }
+
+    forbidden = client.get("/api/v1/users", headers=researcher_headers)
+    assert forbidden.status_code == 403
+    assert forbidden.json() == {
+        "detail": "Недостатньо прав ролі для виконання операції"
+    }
+
+
+def test_drift_report_supports_i18n_units_and_timezones(client: TestClient):
+    ids = _create_base_fixtures(client)
+    session_id = ids["session_id"]
+
+    imu_batch = [
+        {
+            "timestamp_us": 0,
+            "ax": 0.01,
+            "ay": 0.0,
+            "az": 0.0,
+            "gx": 0.0,
+            "gy": 0.0,
+            "gz": 0.0,
+        },
+        {
+            "timestamp_us": 1_000_000,
+            "ax": 0.01,
+            "ay": 0.0,
+            "az": 0.0,
+            "gx": 0.0,
+            "gy": 0.0,
+            "gz": 0.0,
+        },
+        {
+            "timestamp_us": 2_000_000,
+            "ax": 0.01,
+            "ay": 0.0,
+            "az": 0.0,
+            "gx": 0.0,
+            "gy": 0.0,
+            "gz": 0.0,
+            "checksum_valid": False,
+        },
+    ]
+    encoder_batch = [
+        {"timestamp_us": 0, "position_m": 0.0, "event_type": "start_switch"},
+        {"timestamp_us": 1_000_000, "position_m": 1.0, "event_type": "end_switch"},
+    ]
+    assert (
+        client.post(
+            f"/api/v1/sessions/{session_id}/imu-samples/batch", json=imu_batch
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/v1/sessions/{session_id}/encoder-events/batch",
+            json=encoder_batch,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/v1/sessions/{session_id}/drift-analysis/calculate"
+        ).status_code
+        == 201
+    )
+
+    imperial_report = client.get(
+        f"/api/v1/sessions/{session_id}/drift-analysis/report",
+        params={"units": "IMPERIAL", "tz": "Europe/Kyiv"},
+        headers={"Accept-Language": "uk"},
+    )
+    assert imperial_report.status_code == 200
+    imperial_data = imperial_report.json()
+    assert imperial_data["locale"] == "uk"
+    assert imperial_data["text_direction"] == "ltr"
+    assert imperial_data["unit_system"] == "IMPERIAL"
+    assert imperial_data["distance_unit"] == "ft"
+    assert imperial_data["timezone"] == "Europe/Kyiv"
+    assert imperial_data["imu_samples_total"] == 3
+    assert imperial_data["imu_samples_valid"] == 2
+    assert imperial_data["encoder_events_total"] == 2
+    assert imperial_data["total_distance_m"] == pytest.approx(1.0)
+    assert imperial_data["total_distance"] == pytest.approx(3.280839895)
+    assert "." in imperial_data["calculated_at_formatted"]
+
+    us_report = client.get(
+        f"/api/v1/sessions/{session_id}/drift-analysis/report",
+        params={"units": "US", "tz": "America/New_York"},
+        headers={"Accept-Language": "en"},
+    )
+    assert us_report.status_code == 200
+    us_data = us_report.json()
+    assert us_data["locale"] == "en"
+    assert us_data["unit_system"] == "US"
+    assert us_data["distance_unit"] == "in"
+    assert us_data["total_distance"] == pytest.approx(39.37007874)
+    assert "-" in us_data["calculated_at_formatted"]
+
+    bad_tz = client.get(
+        f"/api/v1/sessions/{session_id}/drift-analysis/report",
+        params={"tz": "Mars/Olympus"},
+        headers={"Accept-Language": "uk"},
+    )
+    assert bad_tz.status_code == 422
+    assert "Mars/Olympus" in bad_tz.json()["detail"]
+
+
+def test_ukrainian_locale_aware_sorting_for_benches_and_sessions(client: TestClient):
+    ids = _create_base_fixtures(client)
+    bench_names = [
+        ("DB-SORT-1", "Їжак стенд"),
+        ("DB-SORT-2", "Ґрунт стенд"),
+        ("DB-SORT-3", "Горизонт стенд"),
+        ("DB-SORT-4", "Єдність стенд"),
+        ("DB-SORT-5", "Інерція стенд"),
+        ("DB-SORT-6", "Еталон стенд"),
+    ]
+    for serial, name in bench_names:
+        resp = client.post(
+            "/api/v1/benches",
+            json={
+                "serial_number": serial,
+                "name": name,
+                "firmware_version": "1.0.0",
+            },
+        )
+        assert resp.status_code == 201
+
+    sorted_benches = client.get(
+        "/api/v1/benches",
+        params={"sort_by": "name"},
+        headers={"Accept-Language": "uk"},
+    )
+    assert sorted_benches.status_code == 200
+    names = [item["name"] for item in sorted_benches.json()]
+    # Перевіряємо український алфавітний порядок: Г < Ґ < Е < Є < І < Ї < Т
+    assert names == [
+        "Горизонт стенд",
+        "Ґрунт стенд",
+        "Еталон стенд",
+        "Єдність стенд",
+        "Інерція стенд",
+        "Їжак стенд",
+        "Тестовий стенд ESP32",
+    ]
+
+    for title in ("Їзда 1", "Ґрадуювання", "Гіроскоп"):
+        resp = client.post(
+            "/api/v1/sessions",
+            json={"bench_id": ids["bench_id"], "title": title},
+        )
+        assert resp.status_code == 201
+
+    sorted_sessions = client.get(
+        "/api/v1/sessions",
+        params={"sort_by": "title"},
+        headers={"Accept-Language": "uk"},
+    )
+    assert sorted_sessions.status_code == 200
+    titles = [item["title"] for item in sorted_sessions.json()]
+    assert titles == [
+        "Гіроскоп",
+        "Ґрадуювання",
+        "Їзда 1",
+        "Перевірка дрейфу на 1 м",
+    ]
+
+
+def test_gdpr_self_service_export_and_account_erasure(client: TestClient):
+    ids = _create_base_fixtures(client)
+    login_resp = client.post(
+        "/api/v1/auth/token",
+        json={
+            "email": "d.melnyk@driftbench.ua",
+            "password": "StrongPassword123",
+        },
+    )
+    assert login_resp.status_code == 200
+    user_headers = {
+        "Authorization": f"Bearer {login_resp.json()['access_token']}"
+    }
+
+    profile_resp = client.get("/api/v1/users/me", headers=user_headers)
+    assert profile_resp.status_code == 200
+    assert profile_resp.json()["email"] == "d.melnyk@driftbench.ua"
+    assert "password_hash" not in profile_resp.json()
+
+    export_resp = client.get("/api/v1/users/me/export", headers=user_headers)
+    assert export_resp.status_code == 200
+    assert export_resp.headers["cache-control"] == "no-store"
+    exported = export_resp.json()
+    assert exported["user"]["id"] == ids["user_id"]
+    assert len(exported["sessions"]) == 1
+    assert any(
+        log["event_type"] == "gdpr_data_export" for log in exported["auth_logs"]
+    )
+
+    # Останній активний sys_admin не може видалити сам себе
+    blocked_admin_delete = client.delete(
+        "/api/v1/users/me", headers={"Accept-Language": "uk"}
+    )
+    assert blocked_admin_delete.status_code == 409
+
+    # Звичайний дослідник може видалити свій обліковий запис
+    erasure_resp = client.delete("/api/v1/users/me", headers=user_headers)
+    assert erasure_resp.status_code == 204
+    assert client.get("/api/v1/users/me", headers=user_headers).status_code == 401
+
+    # Телеметрія та сесія зберігаються без персонального зв'язку
+    session_after = client.get(f"/api/v1/sessions/{ids['session_id']}")
+    assert session_after.status_code == 200
+    assert session_after.json()["user_id"] is None
+
+
+def test_tls_certificate_administration_and_backup_roundtrip(client: TestClient):
+    long_pem = _generate_self_signed_pem("api.driftbench.local", days=365)
+    expiring_pem = _generate_self_signed_pem("iot.driftbench.local", days=10)
+
+    create_active = client.post(
+        "/api/v1/admin/certificates",
+        json={"name": "server-primary", "pem_certificate": long_pem},
+    )
+    assert create_active.status_code == 201
+    active_cert = create_active.json()
+    assert active_cert["status"] == "active"
+    assert active_cert["days_remaining"] >= 360
+    assert len(active_cert["fingerprint_sha256"]) == 64
+
+    create_expiring = client.post(
+        "/api/v1/admin/certificates",
+        json={"name": "iot-gateway", "pem_certificate": expiring_pem},
+    )
+    assert create_expiring.status_code == 201
+    expiring_cert = create_expiring.json()
+    assert expiring_cert["status"] == "expiring_soon"
+
+    duplicate = client.post(
+        "/api/v1/admin/certificates",
+        json={"name": "server-primary-copy", "pem_certificate": long_pem},
+    )
+    assert duplicate.status_code == 409
+
+    invalid_pem = client.post(
+        "/api/v1/admin/certificates",
+        json={
+            "name": "broken-cert",
+            "pem_certificate": "-----BEGIN CERTIFICATE-----\nINVALID\n-----END CERTIFICATE-----"
+            + " " * 20,
+        },
+        headers={"Accept-Language": "uk"},
+    )
+    assert invalid_pem.status_code == 422
+    assert invalid_pem.json() == {"detail": "Некоректний X.509 PEM-сертифікат"}
+
+    overview = client.get("/api/v1/admin/overview")
+    assert overview.status_code == 200
+    assert overview.json()["certificates_total"] == 2
+    assert overview.json()["certificates_expiring_soon"] == 1
+
+    deactivate = client.patch(
+        f"/api/v1/admin/certificates/{expiring_cert['id']}",
+        json={"is_active": False},
+    )
+    assert deactivate.status_code == 200
+    assert deactivate.json()["status"] == "inactive"
+
+    backup = client.get("/api/v1/admin/backup").json()
+    assert len(backup["tls_certificates"]) == 2
+
+    delete_first = client.delete(f"/api/v1/admin/certificates/{active_cert['id']}")
+    delete_second = client.delete(
+        f"/api/v1/admin/certificates/{expiring_cert['id']}"
+    )
+    assert delete_first.status_code == 204
+    assert delete_second.status_code == 204
+    assert client.get("/api/v1/admin/certificates").json() == []
+
+    restored = client.post("/api/v1/admin/backup/restore", json=backup)
+    assert restored.status_code == 200
+    assert restored.json()["tls_certificates_imported"] == 2
+    assert len(client.get("/api/v1/admin/certificates").json()) == 2

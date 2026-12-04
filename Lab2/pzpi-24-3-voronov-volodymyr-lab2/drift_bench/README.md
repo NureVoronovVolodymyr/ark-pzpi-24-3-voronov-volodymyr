@@ -23,8 +23,8 @@ drift_bench/
 |-- crud.py              # Операції з базою даних
 |-- seed.py              # Початкові дані
 |-- routers/             # REST-маршрути API
-|-- services/            # Бізнес-логіка розрахунку дрейфу
-|-- utils/               # Автентифікація, токени, локалізація та хешування паролів
+|-- services/            # Бізнес-логіка дрейфу, резервного копіювання та TLS-сертифікатів
+|-- utils/               # Автентифікація, токени, локалізація, i18n та хешування паролів
 |-- scripts/manage.py    # Допоміжні команди запуску
 |-- tests/               # Інтеграційні та тестові перевірки
 +-- docker-compose.yml   # PostgreSQL для локальної розробки
@@ -143,15 +143,15 @@ python scripts/manage.py bootstrap-admin
 |------------------------|-----------------------------------------|
 | Автентифікація         | `/auth/token`                           |
 | Ролі                   | `/roles`                                |
-| Користувачі            | `/users`                                |
+| Користувачі            | `/users`, `/users/me`, `/users/me/export` |
 | Стенди                 | `/benches`                              |
 | Калібрування           | `/calibrations`                         |
 | Експериментальні сесії | `/sessions`                             |
 | Відліки IMU            | `/sessions/{session_id}/imu-samples`    |
 | Події енкодера         | `/sessions/{session_id}/encoder-events` |
-| Аналіз дрейфу          | `/sessions/{session_id}/drift-analysis` |
+| Аналіз дрейфу          | `/sessions/{session_id}/drift-analysis`, `/drift-analysis/report` |
 | Журнали автентифікації | `/auth-logs`                            |
-| Адміністрування        | `/admin/settings`, `/admin/overview`   |
+| Адміністрування        | `/admin/settings`, `/admin/overview`, `/admin/certificates` |
 | Резервування           | `/admin/backup`, `/admin/backup/restore` |
 
 Пакетне завантаження IMU-відліків і подій енкодера доступне через кінцеві точки `/imu-samples/batch` і `/encoder-events/batch`.
