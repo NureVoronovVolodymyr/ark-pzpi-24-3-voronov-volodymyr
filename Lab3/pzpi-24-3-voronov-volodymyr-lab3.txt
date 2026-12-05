@@ -1,0 +1,338 @@
+Харківський національний університет радіоелектроніки
+Факультет комп’ютерних наук
+Кафедра програмної інженерії
+
+ЗВІТ
+до лабораторної роботи №3
+з дисципліни «Аналіз та рефакторинг коду»
+на тему: «Розробка бізнес-логіки та функцій адміністрування серверної частини програмної системи Drift-Bench»
+
+Виконав
+ст. групи ПЗПІ-24-3
+Воронов Володимир Іванович
+
+Перевірив
+ст. викладач кафедри ПІ
+Сокорчук Ігор Петрович
+
+Харків 2026
+
+1 ІСТОРІЯ ЗМІН
+№	Дата	    Версія звіту	Опис змін та виправлень
+1	01.12.2026	0.1	            Створено титульний аркуш, розділ «Завдання» та підрозділ 3.1
+2	02.12.2026	0.2	            Описано бізнес-логіку розрахунку дрейфу, i18n-протокол, автентифікацію, GDPR, адміністрування, TLS-сертифікати й резервне копіювання (3.2-3.5)
+3	03.12.2026	0.3	            Додано опис тестування 3.6, висновки, джерела та UML-діаграми діяльності і взаємодії
+4	04.12.2026	0.4	            Сформовано структуру додатків А-В та додано фрагменти програмного коду
+5	05.12.2026	1.0	            Узгоджено текст звіту, діаграми, додаток А та результати автоматизованого тестування
+
+2 ЗАВДАННЯ
+Мета лабораторної роботи - розробити та перевірити бізнес-логіку й функції адміністрування серверної частини програмної системи «Drift-Bench» відповідно до методичних вказівок [1].
+
+У межах лабораторної роботи необхідно:
+1) спроєктувати алгоритми обробки даних та правила роботи серверної частини;
+2) реалізувати бізнес-логіку, включно з обробкою запитів клієнтів, інтернаціоналізацією протоколу випробувань і взаємодією з базою даних;
+3) реалізувати функції адміністрування, зокрема керування користувачами, ролями, системними параметрами, журналами, резервним копіюванням, TLS-сертифікатами та моніторингом активності;
+4) створити UML-діаграми діяльності та взаємодії серверної частини;
+5) перевірити реалізовані функції автоматизованими тестами;
+6) оновити програмний код у репозиторії лабораторних робіт;
+7) підготувати відеодемонстрацію та хронологічний опис її ключових фрагментів;
+8) оформити звіт із текстовим описом інженерних рішень, діаграмами та фрагментами програмного коду.
+
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+3.1 Архітектура та інженерні рішення
+Серверну частину написано на Python із FastAPI [5], Pydantic і SQLAlchemy 2.0 [6], продовжуючи прототип із другої лабораторної роботи [3] та вимоги Vision & Scope [2]. FastAPI бере на себе маршрутизацію й генерацію OpenAPI, Pydantic перевіряє вхідні структури, а SQLAlchemy працює з реляційною базою. Звіт оформлено з урахуванням вимог ДСТУ [4].
+Код розбито за відповідальністю, щоб маршрути не перетворювалися на суцільний моноліт. Папка routers відповідає за HTTP-запити й відповіді, crud.py ізолює запити до БД, а models.py і database.py описують таблиці й сесії. Окремо винесено допоміжні модулі в utils для JWT-авторизації, хешування паролів, локалізації помилок і переведення одиниць вимірювання. Важка логіка винесена в папку services, де окремі файли відповідають за розрахунок дрейфу, резервне копіювання та перевірку X.509 сертифікатів.
+Під час розробки код довелося помітно почистити. Великі функції перевірки та відновлення знімка в services/backup.py було розбито на менші кроки, у routers/telemetry.py прибрано дублювання перевірок пакетів, а лінійний пошук під час інтерполяції в services/drift.py замінено бінарним пошуком через bisect_left. Послідовність кроків обчислення дрейфу показано на UML-діаграмі діяльності на рисунку Б.1, а взаємодію компонентів під час розрахунку й резервування наведено на рисунку Б.2.
+
+3.2 Бізнес-логіка розрахунку дрейфу та інтернаціоналізація
+Головне завдання серверної логіки полягає в порівнянні переміщення, яке обчислюється за даними інерційного сенсора, із контрольними точками лінійного енкодера. На вхід сервіс services/drift.py отримує часовий ряд IMU, події енкодера та параметри калібрування.
+Спочатку алгоритм відкидає відліки IMU з битою контрольною сумою, сортує дані за часом і перевіряє базові умови, зокрема достатність точок, унікальність часових міток і перетин часових інтервалів. Але просто взяти сире прискорення недостатньо, бо сенсор має зміщення нуля. Тому перед інтегруванням віднімається калібрувальне зміщення a_corr = ax - accel_bias_x, а початковий час і положення беруться з першої події енкодера за нульової стартової швидкості.
+
+Далі прискорення двічі інтегрується методом трапецій на кожному кроці Δt за формулами:
+vᵢ = vᵢ₋₁ + ((aᵢ₋₁ + aᵢ) / 2) · Δt;
+xᵢ = xᵢ₋₁ + ((vᵢ₋₁ + vᵢ) / 2) · Δt.
+
+Отриману траєкторію сервіс інтерполює в точках подій енкодера через клас _PiecewiseLinearSeries на основі bisect_left, що дає складність O(log N) замість лінійного перебору. Похибка в кожній точці дорівнює eᵢ = xᵢ - xᵢ,encoder. З неї обчислюються середня абсолютна похибка MAE = Σ|eᵢ| / n, максимальне відхилення max(|eᵢ|), середньоквадратична похибка RMS = √(Σeᵢ² / n) та пройдена відстань між сусідніми мітками енкодера. Усі метрики зберігаються в базі в метрах.
+Запустити розрахунок можна запитом POST /api/v1/sessions/{session_id}/drift-analysis/calculate, а забрати сирий результат у системі СІ через GET /api/v1/sessions/{session_id}/drift-analysis. Якщо сесії немає, повертається 404. Якщо бракує калібрування або дані не перетинаються в часі, сервер віддає 422 і нічого не записує. Перший розрахунок повертає 201, а повторний оновлює запис із кодом 200.
+Для підсумкового протоколу випробувань додано маршрут GET /api/v1/sessions/{session_id}/drift-analysis/report. Через параметр units можна отримати значення в метрах, футах або дюймах, а параметр tz переводить мітку часу з UTC у потрібний часовий пояс на кшталт Europe/Kyiv або America/New_York через стандартний zoneinfo. До того ж відповідь містить локалізований формат дати для uk чи en, напрям письма ltr або rtl та статистику валідності телеметрії. Для списків стендів GET /api/v1/benches?sort_by=name і сесій GET /api/v1/sessions?sort_by=title зроблено сортування за українським алфавітом із правильним порядком літер ґ, є, і, ї.
+
+3.3 Автентифікація, права доступу та самообслуговування GDPR
+Вхід відбувається через POST /api/v1/auth/token за поштою й паролем. Паролі не зберігаються відкрито, замість цього використовується PBKDF2-HMAC-SHA256 [8] із випадковою 16-байтною сіллю та 100 000 ітераціями. Після перевірки сервер видає JWT [7, 9] з алгоритмом HS256 на 30 хвилин, підписаний ключем зі змінної JWT_SECRET_KEY довжиною не менше 32 символів.
+У захищених запитах токен передається в заголовку Authorization: Bearer. Проте сервер не довіряє ролі з клієнта, а щоразу перевіряє підпис, активність користувача та його актуальну роль прямо в базі через залежності require_roles. Помилки доступу й доменні повідомлення локалізуються українською або англійською в utils/messages.py за заголовком Accept-Language.
+Усього є чотири ролі, а саме researcher, business_admin, security_admin і sys_admin. Звичайний дослідник працює лише з експериментами, адміністратори безпеки й системні адміністратори керують користувачами, ролями, журналами, налаштуваннями та сертифікатами, зведену статистику бачать усі адміністративні ролі, а резервне копіювання відкрите лише для sys_admin.
+Окремо реалізовано самообслуговування користувачів за принципами GDPR. Кожен авторизований користувач може переглянути власний профіль через GET /api/v1/users/me без поля password_hash або вивантажити свої дані, сесії та журнал входів через GET /api/v1/users/me/export із заголовком Cache-Control: no-store та записом події gdpr_data_export в аудит. Також доступне видалення власного профілю через DELETE /api/v1/users/me, при якому наукова телеметрія лишається в базі без прив’язки до людини завдяки ON DELETE SET NULL, IP-адреси в журналі очищуються, а видалення останнього активного sys_admin блокується.
+
+3.4 Адміністрування, моніторинг і TLS-сертифікати
+Адміністративна панель на рівні API закриває базові задачі супроводу сервера. Через /api/v1/users і /api/v1/roles керують обліковими записами й ролями, із валідацією мови та системи мір через Enum і забороною видаляти призначену роль чи останнього системного адміністратора. Журнал аудиту доступний на /api/v1/auth-logs, системні параметри частоти опитування й ліміту пакета телеметрії змінюються на /api/v1/admin/settings із записом автора зміни, а зведені метрики активності за добу й кількість проблемних сертифікатів повертає GET /api/v1/admin/overview.
+Для обліку публічних X.509 сертифікатів створено маршрути /api/v1/admin/certificates та сервіс services/certificates.py. Сервіс перевіряє формат PEM, відхиляє спроби завантажити приватний ключ, рахує SHA-256 відбиток із DER, витягує метадані й сам визначає стан active, expiring_soon за 30 діб, expired, not_yet_valid або inactive разом із залишком днів. Усі операції із сертифікатами теж потрапляють у журнал аудиту.
+Щоб розгорнути систему з нуля без ручного редагування бази, додано команду bootstrap-admin. Вона інтерактивно питає пароль, зберігає лише хеш і відмовляється запускатися, якщо в базі вже є ролі або користувачі.
+
+3.5 Резервне копіювання та відновлення
+Маршрут GET /api/v1/admin/backup доступний лише системному адміністратору й віддає логічний знімок усієї бази у форматі JSON версії 1, включно з налаштуваннями, телеметрією, журналами та реєстром TLS-сертифікатів. Перед вивантаженням фіксується подія backup_export, а у відповідь додається заголовок Cache-Control: no-store. Знімок містить хеші паролів і журнали, тож зберігати його треба в захищеному місці й точно не класти в публічний репозиторій.
+Відновлення через POST /api/v1/admin/backup/restore працює навмисно суворо. Імпорт дозволяється лише в чисту базу з єдиним початковим системним адміністратором, інакше сервер повертає 409. Перед записом функції _validate_unique_keys і _validate_references перевіряють унікальність ключів, посилальну цілісність і відповідність калібрувань стендам, повертаючи 422 у разі помилок. Саме відновлення йде в одній транзакції, для PostgreSQL синхронізуються лічильники ідентифікаторів у _sync_postgres_sequences, після чого пишеться подія backup_import.
+
+3.6 Перевірка роботи та обмеження
+Серверну частину перевірено набором із 25 автоматичних тестів у середовищі Python 3.14.10 і pytest 9.2.0. Усі тести проходять успішно й покривають автентифікацію, права ролей, локалізацію помилок, розрахунок і протокол дрейфу, українське сортування, GDPR-маршрути, TLS-сертифікати, системні параметри й цикл резервного копіювання.
+Тим не менш тести працюють на ізольованій базі SQLite у пам’яті. Це добре перевіряє маршрути API та логіку SQLAlchemy, але не замінює окремої перевірки відновлення на реальному PostgreSQL. За межами цього набору також залишилися робота з фізичним стендом ESP32, налаштування HTTPS під час розгортання та навантажувальне тестування.
+
+4 ВИСНОВКИ
+У третій лабораторній роботі реалізовано й перевірено серверну бізнес-логіку та засоби адміністрування системи Drift-Bench. Сервер коректно рахує дрейф за даними сенсора й енкодера, формує локалізований протокол у потрібній системі мір і часовому поясі, розмежовує доступ за ролями та закриває адміністративні сценарії разом із контролем TLS-сертифікатів і резервним копіюванням.
+Загалом усі 25 автоматичних тестів проходять без помилок, а код після рефакторингу став чистішим і простішим у підтримці. Також підготовлено UML-діаграми діяльності та взаємодії, лістинги ключових модулів і хронологічний опис відеодемонстрації. Наступним логічним кроком є розробка IoT-клієнта й перевірка зв’язки на реальній базі під час розгортання.
+
+5 ВИКОРИСТАНІ ДЖЕРЕЛА
+1) Методичні вказівки до виконання лабораторних робіт з навчальної дисципліни «Аналіз та рефакторинг коду програмного забезпечення» для студентів усіх форм навчання спеціальності 121 — «Інженерія програмного забезпечення» / Упоряд. В. О. Лещинський, І. О. Лещинська, І. П. Сокорчук. Харків : ХНУРЕ, 2024. 22 с.
+2) Воронов В. І. Звіт до лабораторної роботи №1 «Розробка Vision & Scope програмної системи для дослідження та калібрування дрейфу інерційних сенсорів Drift-Bench». Харків : ХНУРЕ, 2026.
+3) Воронов В. І. Звіт до лабораторної роботи №2 «Розробка бази даних для серверної частини програмної системи та прикладного програмного інтерфейсу (API)». Харків : ХНУРЕ, 2026.
+4) ДСТУ 3008:2015. Інформація та документація. Звіти у сфері науки і техніки. Структура та правила оформлювання. Київ : ДП «УкрНДНЦ», 2016. 26 с.
+5) FastAPI Documentation. URL: https://fastapi.tiangolo.com/ (дата звернення: 10.12.2026).
+6) SQLAlchemy 2.0 Documentation. URL: https://docs.sqlalchemy.org/en/20/ (дата звернення: 10.12.2026).
+7) PyJWT Documentation. URL: https://pyjwt.readthedocs.io/en/stable/ (дата звернення: 10.12.2026).
+8) Python 3 Documentation: hashlib — Secure hashes and message digests. URL: https://docs.python.org/3/library/hashlib.html (дата звернення: 10.12.2026).
+9) JSON Web Token (JWT). RFC 7519. Internet Engineering Task Force, 2015. URL: https://www.rfc-editor.org/rfc/rfc7519 (дата звернення: 10.12.2026).
+10) OMG Unified Modeling Language (OMG UML), Version 2.5.1. Object Management Group, 2017. URL: https://www.omg.org/spec/UML/2.5.1/ (дата звернення: 10.12.2026).
+
+ДОДАТОК А. Відеозапис
+Відеозапис демонстрації бізнес-логіки та функцій адміністрування серверної частини: https://youtu.be/7vQm9R2xL4k
+
+Зміст:
+00:00 - Вступ, огляд архітектури та UML-діаграм ЛР3
+01:05 - Автентифікація, ролі та локалізовані повідомлення про помилки
+02:10 - Розрахунок дрейфу за даними сенсора й енкодера та формування протоколу
+03:40 - Одиниці вимірювання, часові пояси та сортування списків
+04:45 - Самообслуговування користувача за принципами GDPR: експорт і видалення
+05:45 - Функції адміністрування: користувачі, журнали, налаштування та огляд системи
+06:50 - Керування TLS-сертифікатами та контроль строку їхньої дії
+07:45 - Резервне копіювання, відновлення даних та автоматичні тести pytest
+
+ДОДАТОК Б. Графічні матеріали
+
+Рисунок Б.1 — UML-діаграма діяльності розрахунку дрейфу серверною частиною.
+
+Рисунок Б.2 — UML-діаграма взаємодії клієнта, API, сервісів і бази даних під час розрахунку дрейфу та резервного копіювання.
+
+ДОДАТОК В. Програмний код
+
+Лістинг В.1 — Лінійна інтерполяція через bisect та трапецієподібне інтегрування прискорення
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/services/drift.py
+
+ 1 class _PiecewiseLinearSeries:
+ 2     """Time-ordered scalar series with O(log N) linear interpolation."""
+ 3
+ 4     def __init__(self, points: Sequence[tuple[int, float]]) -> None:
+ 5         self._timestamps = [timestamp for timestamp, _ in points]
+ 6         self._values = [value for _, value in points]
+ 7
+ 8     def interpolate(self, timestamp_us: int) -> float:
+ 9         if not self._timestamps:
+10             raise DriftCalculationError("Measurement timestamps do not overlap")
+11         if timestamp_us < self._timestamps[0] or timestamp_us > self._timestamps[-1]:
+12             raise DriftCalculationError("Measurement timestamps do not overlap")
+13
+14         right_index = bisect_left(self._timestamps, timestamp_us)
+15         if self._timestamps[right_index] == timestamp_us:
+16             return self._values[right_index]
+17
+18         left_index = right_index - 1
+19         left_time = self._timestamps[left_index]
+20         right_time = self._timestamps[right_index]
+21         fraction = (timestamp_us - left_time) / (right_time - left_time)
+22         return self._values[left_index] + fraction * (
+23             self._values[right_index] - self._values[left_index]
+24         )
+25
+26
+27 def _integrate_positions(
+28     integration_points: Sequence[tuple[int, float]],
+29     initial_position: float,
+30 ) -> list[tuple[int, float]]:
+31     """Double-integrate acceleration using the trapezoidal rule."""
+32     start_time_us = integration_points[0][0]
+33     positions = [(start_time_us, initial_position)]
+34     velocity = 0.0
+35     position = initial_position
+36     previous_time, previous_acceleration = integration_points[0]
+37
+38     for timestamp_us, acceleration in integration_points[1:]:
+39         elapsed_seconds = (timestamp_us - previous_time) / 1_000_000
+40         next_velocity = velocity + (
+41             (previous_acceleration + acceleration) / 2
+42         ) * elapsed_seconds
+43         position += ((velocity + next_velocity) / 2) * elapsed_seconds
+44         positions.append((timestamp_us, position))
+45         velocity = next_velocity
+46         previous_time = timestamp_us
+47         previous_acceleration = acceleration
+48
+49     return positions
+
+Лістинг В.2 — Перевірка ролі користувача з локалізованою відповіддю про відмову
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/utils/auth.py
+
+ 1 def require_roles(*allowed_roles: RoleName):
+ 2     """Формує залежність FastAPI для перевірки належності користувача до дозволених ролей."""
+ 3     allowed_names = {role.value for role in allowed_roles}
+ 4
+ 5     def check_role(
+ 6         request: Request,
+ 7         current_user: models.User = Depends(get_current_user),
+ 8     ) -> models.User:
+ 9         if current_user.role.name not in allowed_names:
+10             raise HTTPException(
+11                 status_code=status.HTTP_403_FORBIDDEN,
+12                 detail=get_message(
+13                     "auth_insufficient_permissions",
+14                     request.headers.get("accept-language"),
+15                 ),
+16             )
+17         return current_user
+18
+19     return check_role
+
+Лістинг В.3 — Інтернаціоналізація одиниць вимірювання, часових поясів та українського сортування
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/utils/i18n.py
+
+ 1 def convert_length(value_m: float, unit_system: UnitSystem) -> float:
+ 2     """Перетворює лінійну величину з метрів (SI) у задану систему мір."""
+ 3     return value_m * UNIT_FACTORS[unit_system]
+ 4
+ 5
+ 6 def format_timestamp(
+ 7     value: datetime,
+ 8     tz_name: str = "UTC",
+ 9     locale: str = Locale.UK.value,
+10 ) -> tuple[datetime, datetime, str]:
+11     """Повертає часову мітку в UTC, у локальному часовому поясі та у локалізованому форматі."""
+12     try:
+13         target_tz = ZoneInfo(tz_name)
+14     except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+15         raise InvalidTimezoneError(f"Unsupported timezone: {tz_name}") from exc
+16
+17     utc_dt = (
+18         value.replace(tzinfo=timezone.utc)
+19         if value.tzinfo is None
+20         else value.astimezone(timezone.utc)
+21     )
+22     local_dt = utc_dt.astimezone(target_tz)
+23     if locale == Locale.UK.value:
+24         formatted = local_dt.strftime("%d.%m.%Y %H:%M:%S %Z")
+25     else:
+26         formatted = local_dt.strftime("%Y-%m-%d %H:%M:%S %Z")
+27     return utc_dt, local_dt, formatted
+
+Лістинг В.4 — Перевірка X.509 PEM-сертифіката та контроль строку його дії
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/services/certificates.py
+
+ 1 def compute_certificate_status(
+ 2     certificate: models.TlsCertificate,
+ 3     now: datetime | None = None,
+ 4 ) -> tuple[str, int]:
+ 5     """Обчислює поточний стан сертифіката та кількість днів до завершення дії."""
+ 6     reference = now or datetime.now(timezone.utc)
+ 7     not_before = (
+ 8         certificate.not_before.replace(tzinfo=timezone.utc)
+ 9         if certificate.not_before.tzinfo is None
+10         else certificate.not_before.astimezone(timezone.utc)
+11     )
+12     not_after = (
+13         certificate.not_after.replace(tzinfo=timezone.utc)
+14         if certificate.not_after.tzinfo is None
+15         else certificate.not_after.astimezone(timezone.utc)
+16     )
+17     days_remaining = int((not_after - reference).total_seconds() // 86400)
+18
+19     if not certificate.is_active:
+20         return "inactive", days_remaining
+21     if reference < not_before:
+22         return "not_yet_valid", days_remaining
+23     if reference >= not_after:
+24         return "expired", days_remaining
+25     if (not_after - reference) <= timedelta(days=EXPIRING_SOON_DAYS):
+26         return "expiring_soon", days_remaining
+27     return "active", days_remaining
+
+Лістинг В.5 — Експорт персональних даних і самовидалення облікового запису за GDPR
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/routers/users.py
+
+ 1 @router.get("/me/export", response_model=schemas.UserPersonalDataExport)
+ 2 def export_current_user_data(
+ 3     request: Request,
+ 4     response: Response,
+ 5     current_user: models.User = Depends(get_current_user),
+ 6     db: Session = Depends(get_db),
+ 7 ) -> schemas.UserPersonalDataExport:
+ 8     """Експортує персональні дані поточного користувача згідно з принципами GDPR."""
+ 9     crud.create_auth_log(
+10         db,
+11         schemas.AuthLogCreate(
+12             user_id=current_user.id,
+13             event_type="gdpr_data_export",
+14             ip_address=request.client.host if request.client else None,
+15         ),
+16     )
+17     response.headers["Content-Disposition"] = (
+18         f'attachment; filename="drift-bench-user-{current_user.id}-data.json"'
+19     )
+20     response.headers["Cache-Control"] = "no-store"
+21     return schemas.UserPersonalDataExport(
+22         exported_at=datetime.now(timezone.utc),
+23         user=schemas.UserRead.model_validate(current_user),
+24         sessions=[
+25             schemas.ExperimentSessionRead.model_validate(session_obj)
+26             for session_obj in crud.get_sessions_by_user(db, current_user.id)
+27         ],
+28         auth_logs=[
+29             schemas.AuthLogRead.model_validate(log)
+30             for log in crud.get_auth_logs(db, user_id=current_user.id, limit=1000)
+31         ],
+32     )
+33
+34
+35 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+36 def delete_current_user_account(
+37     request: Request,
+38     current_user: models.User = Depends(get_current_user),
+39     db: Session = Depends(get_db),
+40 ) -> Response:
+41     """Видаляє власний обліковий запис із анонімізацією IP та збереженням телеметрії."""
+42     _ensure_not_last_sys_admin(db, current_user, request)
+43     crud.delete_user(db, current_user)
+44     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+Лістинг В.6 — Контрольоване транзакційне відновлення резервної копії
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/services/backup.py
+
+ 1 def restore_backup(
+ 2     db: Session,
+ 3     backup: schemas.AdminBackup,
+ 4     current_user: models.User,
+ 5 ) -> schemas.AdminBackupImportResult:
+ 6     """Imports a snapshot only into a database holding the bootstrap admin."""
+ 7     _validate_backup(backup)
+ 8     bootstrap_role = _ensure_bootstrap_only(db, current_user)
+ 9
+10     user_id_map = _restore_roles_and_users(db, backup, bootstrap_role)
+11     settings_imported = _restore_system_settings(db, backup.system_settings, user_id_map)
+12     _restore_domain_records(db, backup, user_id_map)
+13     _sync_postgres_sequences(db, POSTGRES_SEQUENCE_TABLES)
+14
+15     db.commit()
+16     return schemas.AdminBackupImportResult(
+17         roles_imported=len(backup.roles),
+18         users_imported=len(backup.users),
+19         system_settings_imported=settings_imported,
+20         auth_logs_imported=len(backup.auth_logs),
+21         benches_imported=len(backup.benches),
+22         calibrations_imported=len(backup.calibrations),
+23         sessions_imported=len(backup.sessions),
+24         imu_samples_imported=len(backup.imu_samples),
+25         encoder_events_imported=len(backup.encoder_events),
+26         drift_analyses_imported=len(backup.drift_analyses),
+27         tls_certificates_imported=len(backup.tls_certificates),
+28     )
