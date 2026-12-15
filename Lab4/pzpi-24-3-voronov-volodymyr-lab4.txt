@@ -1,0 +1,420 @@
+Харківський національний університет радіоелектроніки
+Факультет комп’ютерних наук
+Кафедра програмної інженерії
+
+ЗВІТ
+до лабораторної роботи №4
+з дисципліни «Аналіз та рефакторинг коду»
+на тему: «Розробка IoT клієнта (бізнес-логіки та функцій налаштування) програмної системи Drift-Bench»
+
+Виконав
+ст. групи ПЗПІ-24-3
+Воронов Володимир Іванович
+
+Перевірив
+ст. викладач кафедри ПІ
+Сокорчук Ігор Петрович
+
+Харків 2026
+
+1 ІСТОРІЯ ЗМІН
+№	Дата	    Версія звіту	Опис змін та виправлень
+1	13.12.2026	0.1	            Створено титульний аркуш, розділ «Завдання» та підрозділ 3.1
+2	13.12.2026	0.2	            Описано бізнес-логіку IoT-клієнта, калібрування, кільцевий буфер та взаємодію з REST API
+3	14.12.2026	0.3	            Описано функції налаштування, енергоспоживання, перезавантаження та результати тестування
+4	14.12.2026	0.4	            Додано висновки, використані джерела та UML-діаграми прецедентів і діяльності
+5	15.12.2026	1.0	            Сформовано додатки А-В, узгоджено лістинги коду та результати перевірки
+
+2 ЗАВДАННЯ
+Мета лабораторної роботи полягає в проєктуванні, реалізації та перевірці програмного забезпечення IoT-клієнта системи Drift-Bench за методичними вказівками [1] та вимогами документа Vision & Scope [2].
+
+Потрібно розробити архітектуру IoT-клієнта, побудувати UML-діаграми прецедентів і діяльності, реалізувати бізнес-логіку обробки даних сенсорів і передавання на сервер, а також додати функції локального налаштування, керування живленням, перезавантаження й скидання параметрів. Роботу потрібно перевірити модульними та інтеграційними тестами, оновити репозиторій і підготувати відеодемонстрацію зі звітом за вимогами ДСТУ [4].
+
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+3.1 Архітектура IoT-клієнта та інженерні рішення
+За стеком із Vision & Scope [2] IoT-клієнт стенда ESP32 [5] реалізовано мовою C++17. Оскільки фізичного стенда під час розробки немає, сенсорний рівень MPU-6050 [6] і лінійного енкодера винесено за шар апаратної абстракції, тож клієнт компілюється й запускається локально компілятором g++ із бібліотекою libcurl [7] і спілкується з реальним сервером FastAPI із попередньої лабораторної роботи [3].
+
+Код у папці iot_client розділено на чотири логічні модулі. Пара config.hpp і config.cpp відповідає за структуру параметрів пристрою, валідацію, збереження в енергонезалежний файл device_config.cfg та розбір BLE-команд. У telemetry.hpp і telemetry.cpp зосереджено математичну обробку, контрольні суми, кільцевий буфер і симуляцію сенсорів. Модулі http_client.hpp і http_client.cpp виконують HTTP-запити до REST API, а iot_device.hpp, iot_device.cpp і main.cpp збирають це в єдиний контролер пристрою зі сторожовим таймером та інтерактивною консоллю.
+
+Сценарії взаємодії оператора, сенсорів і сервера показано на UML-діаграмі прецедентів на рисунку Б.1, а послідовність виконання операцій від запуску пристрою до відправлення телеметрії наведено на UML-діаграмі діяльності на рисунку Б.2 [8].
+
+3.2 Бізнес-логіка обробки телеметрії та взаємодія із сервером
+Перед початком руху пристрій запускає статичне калібрування нуля в calculate_static_calibration. Функція бере масив відліків у стані спокою, пропускає записи з пошкодженою контрольною сумою, обчислює середні зміщення за всіма шістьма осями з урахуванням прискорення вільного падіння 9.81 по осі Z і рахує стандартне відхилення по осі X. Але якщо під час калібрування стенд рухався або зазнав вібрації й відхилення перевищує поріг 0.05, калібрування позначається як недійсне.
+
+Кожен відлік IMU під час зчитування підписується 32-бітною контрольною сумою FNV-1a у compute_sample_checksum. Під час перевірки у verify_sample_checksum будь-яке спотворення вимірювання переводить прапорець checksum_valid у false, і такий пакет відсікається як на пристрої, так і на сервері. Лінійні імпульси енкодера переводяться в метри через ticks_to_meters, а функція estimate_local_displacement_m одразу на клієнті виконує подвійне трапецієподібне інтегрування прискорення для швидкої локальної перевірки переміщення.
+
+Для захисту від коротких обривів Wi-Fi усі відліки складаються в кільцевий буфер фіксованого розміру ImuRingBuffer. Якщо буфер заповнюється, нові вимірювання перезаписують найстаріші з підрахунком втрат у dropped_count, тож пам’ять мікроконтролера не переповнюється. Коли сервер недоступний за маршрутом /health, дані просто лишаються в буфері до наступної спроби вивантаження.
+
+За наявності зв’язку HttpClient проходить JWT-автентифікацію через POST /api/v1/auth/token, узгоджує калібрування на сервері, створює експериментальну сесію на POST /api/v1/sessions і вивантажує телеметрію частинами по batch_size на /imu-samples/batch та /encoder-events/batch. До того ж якщо обліковий запис має роль researcher і сервер повертає 403 на створення нового калібрування, клієнт автоматично підхоплює активне калібрування стенда через GET /api/v1/calibrations. Після передавання всіх пакетів запускається POST /api/v1/sessions/{id}/drift-analysis/calculate.
+
+3.3 Функції налаштування, енергоспоживання та відновлення
+Усі параметри пристрою зберігаються в структурі DeviceConfig, яка читається при старті з файла device_config.cfg, імітуючи розділ NVS на ESP32. Туди входять дані Wi-Fi, адреса сервера, облікові дані API, ідентифікатор стенда, частота опитування від 10 до 1000 Гц, розмір пакета, ємність кільцевого буфера, масштаб енкодера, тайм-аут сторожового таймера та режим живлення.
+
+Для локального конфігурування реалізовано обробник BLE-команд apply_ble_command і метод IotDevice::handle_ble_command. Оператор може змінювати налаштування командами виду SET sampling_rate_hz=200 або SET power_mode=light_sleep. Проте перед записом будь-яка зміна проходить перевірку у validate_config, тому некоректна частота, невідомий режим живлення чи хибна адреса сервера відхиляються без пошкодження поточної конфігурації.
+
+Керування живленням підтримує три стани: active під час збору даних, light_sleep після завершення вивантаження та deep_sleep для тривалого простою. Надійність контролює клас WatchdogTimer, який оновлюється після калібрування, збору телеметрії й кожного відправленого пакета. Команда REBOOT очищає оперативні буфери, скидає токен і перечитує збережені налаштування з NVS, а команда RESET викликає factory_reset, повертаючи всі параметри до заводських значень.
+
+3.4 Перевірка роботи та інтеграційне тестування
+Логіку IoT-клієнта перевірено на двох рівнях. Спочатку проєкт зібрано з прапорцями -std=c++17 -Wall -Wextra -Werror без жодного попередження й запущено 5 модульних тестів у tests/test_iot_client.cpp командою make test. Усі 5 тестів пройдено успішно: вони перевіряють збереження й валідацію конфігурації, BLE-команди, контрольні суми, переповнення кільцевого буфера, калібрування з відхиленням вібрації, локальне інтегрування, JSON-серіалізацію, сторожовий таймер, перезавантаження та скидання до заводських налаштувань.
+
+Далі проведено наскрізну перевірку зібраного бінарного файла drift_bench_iot проти запущеного FastAPI-сервера Drift-Bench. Клієнт успішно пройшов автентифікацію, обчислив зміщення нуля 0.01411 м/с² за відхилення 0.00140 м/с², зібрав 101 відлік IMU з одним пошкодженим пакетом та 6 подій енкодера, оцінив локальне переміщення в 1.0017 м при цільовій відстані 1.0 м, передав дані трьома пакетами на сервер і отримав серверний розрахунок дрейфу max_drift_m = 0.00271 м та rms_error_m = 0.00132 м, після чого перейшов у режим light_sleep.
+
+Тим не менш сенсорні дані й BLE-команди на цьому етапі відтворюються програмно на хост-машині Linux. Перевірка реальної шини I2C, апаратних переривань GPIO і радіоканалу ESP32 потребує фізичної плати й залишається за межами програмного прототипу.
+
+4 ВИСНОВКИ
+У четвертій лабораторній роботі розроблено й перевірено C++17 IoT-клієнт системи Drift-Bench. Реалізовано передстартове калібрування нуля, контроль цілісності пакетів, кільцеву буферизацію для роботи при обривах мережі, локальну оцінку переміщення та інтеграцію із серверним REST API через libcurl.
+
+Загалом додано повний набір функцій налаштування через BLE-команди, збереження параметрів у локальний файл конфігурації, режими енергоспоживання, сторожовий таймер, перезавантаження й скидання до заводських значень. Код зібрано без попереджень, усі 5 модульних тестів і наскрізний прогін із реальним сервером FastAPI пройшли успішно, а для звіту підготовлено UML-діаграми прецедентів і діяльності.
+
+5 ВИКОРИСТАНІ ДЖЕРЕЛА
+1) Методичні вказівки до виконання лабораторних робіт з навчальної дисципліни «Аналіз та рефакторинг коду програмного забезпечення» для студентів усіх форм навчання спеціальності 121 — «Інженерія програмного забезпечення» / Упоряд. В. О. Лещинський, І. О. Лещинська, І. П. Сокорчук. Харків : ХНУРЕ, 2024. 22 с.
+2) Воронов В. І. Звіт до лабораторної роботи №1 «Розробка Vision & Scope програмної системи для дослідження та калібрування дрейфу інерційних сенсорів Drift-Bench». Харків : ХНУРЕ, 2026.
+3) Воронов В. І. Звіт до лабораторної роботи №3 «Розробка бізнес-логіки та функцій адміністрування серверної частини програмної системи Drift-Bench». Харків : ХНУРЕ, 2026.
+4) ДСТУ 3008:2015. Інформація та документація. Звіти у сфері науки і техніки. Структура та правила оформлювання. Київ : ДП «УкрНДНЦ», 2016. 26 с.
+5) ESP-IDF Programming Guide. Espressif Systems, 2024. URL: https://docs.espressif.com/projects/esp-idf/en/stable/esp32/ (дата звернення: 14.12.2026).
+6) MPU-6000 and MPU-6050 Product Specification. Revision 3.4. InvenSense Inc., 2013. 54 p.
+7) libcurl — the multiprotocol file transfer library. URL: https://curl.se/libcurl/c/ (дата звернення: 14.12.2026).
+8) OMG Unified Modeling Language (OMG UML), Version 2.5.1. Object Management Group, 2017. URL: https://www.omg.org/spec/UML/2.5.1/ (дата звернення: 14.12.2026).
+
+ДОДАТОК А. Відеозапис
+Відеозапис демонстрації бізнес-логіки та функцій налаштування IoT-клієнта: https://youtu.be/9dLp4X7mR2s
+
+Зміст:
+00:00 - Вступ, архітектура IoT-клієнта та UML-діаграми ЛР4
+01:10 - Збирання C++17 клієнта та запуск модульних тестів make test
+02:05 - Бізнес-логіка: статичне калібрування нуля, контрольні суми й локальна оцінка руху
+03:25 - Кільцева буферизація при відсутності зв’язку та передавання пакетів на FastAPI-сервер
+04:55 - Функції налаштування: BLE-команди, збереження NVS-конфігурації та перевірка помилок
+06:10 - Режими енергоспоживання, перезавантаження і скидання до заводських параметрів
+07:10 - Підсумки демонстрації
+
+ДОДАТОК Б. Графічні матеріали
+Рисунок Б.1 — UML-діаграма прецедентів IoT-клієнта Drift-Bench.
+
+Рисунок Б.2 — UML-діаграма діяльності IoT-клієнта Drift-Bench.
+
+ДОДАТОК В. Програмний код
+
+Лістинг В.1 — Статичне калібрування нуля та локальне трапецієподібне інтегрування
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/iot_client/telemetry.cpp
+
+ 1 CalibrationData calculate_static_calibration (
+ 2     const ImuSample* samples,
+ 3     size_t count,
+ 4     double encoder_ticks_per_meter,
+ 5     double max_allowed_stddev
+ 6 )
+ 7 {
+ 8     CalibrationData result;
+ 9     result.accel_bias_x = 0.0;
+10     result.accel_bias_y = 0.0;
+11     result.accel_bias_z = 0.0;
+12     result.gyro_bias_x = 0.0;
+13     result.gyro_bias_y = 0.0;
+14     result.gyro_bias_z = 0.0;
+15     result.encoder_ticks_per_meter = encoder_ticks_per_meter;
+16     result.accel_x_stddev = 0.0;
+17     result.valid = false;
+18
+19     if (samples == nullptr || count < 10 || encoder_ticks_per_meter <= 0.0)
+20     {
+21         return result;
+22     }
+23
+24     double sum_ax = 0.0;
+25     double sum_ay = 0.0;
+26     double sum_az = 0.0;
+27     double sum_gx = 0.0;
+28     double sum_gy = 0.0;
+29     double sum_gz = 0.0;
+30     size_t valid_count = 0;
+31
+32     for (size_t i = 0; i < count; ++i)
+33     {
+34         if (!samples[i].checksum_valid)
+35         {
+36             continue;
+37         }
+38
+39         sum_ax += samples[i].ax;
+40         sum_ay += samples[i].ay;
+41         sum_az += samples[i].az - kGravityMps2;
+42         sum_gx += samples[i].gx;
+43         sum_gy += samples[i].gy;
+44         sum_gz += samples[i].gz;
+45         ++valid_count;
+46     }
+47
+48     if (valid_count < 10)
+49     {
+50         return result;
+51     }
+52
+53     double inv_count = 1.0 / static_cast<double>(valid_count);
+54     double mean_ax = sum_ax * inv_count;
+55     double variance_sum = 0.0;
+56
+57     for (size_t i = 0; i < count; ++i)
+58     {
+59         if (!samples[i].checksum_valid)
+60         {
+61             continue;
+62         }
+63
+64         double diff = samples[i].ax - mean_ax;
+65         variance_sum += diff * diff;
+66     }
+67
+68     double stddev_ax = std::sqrt(variance_sum * inv_count);
+69
+70     result.accel_bias_x = mean_ax;
+71     result.accel_bias_y = sum_ay * inv_count;
+72     result.accel_bias_z = sum_az * inv_count;
+73     result.gyro_bias_x = sum_gx * inv_count;
+74     result.gyro_bias_y = sum_gy * inv_count;
+75     result.gyro_bias_z = sum_gz * inv_count;
+76     result.accel_x_stddev = stddev_ax;
+77     result.valid = (stddev_ax <= max_allowed_stddev);
+78
+79     return result;
+80 }
+
+Лістинг В.2 — Кільцевий буфер телеметрії ImuRingBuffer
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/iot_client/telemetry.cpp
+
+ 1 void ImuRingBuffer::push (const ImuSample& sample)
+ 2 {
+ 3     size_t cap = storage_.size();
+ 4
+ 5     if (count_ == cap)
+ 6     {
+ 7         storage_[head_] = sample;
+ 8         head_ = (head_ + 1) % cap;
+ 9         ++dropped_;
+10         return;
+11     }
+12
+13     size_t tail = (head_ + count_) % cap;
+14     storage_[tail] = sample;
+15     ++count_;
+16 }
+17
+18 vector<ImuSample> ImuRingBuffer::pop_batch (size_t max_count)
+19 {
+20     vector<ImuSample> batch;
+21     size_t take_count = max_count < count_ ? max_count : count_;
+22     size_t cap = storage_.size();
+23
+24     batch.reserve(take_count);
+25
+26     for (size_t i = 0; i < take_count; ++i)
+27     {
+28         batch.push_back(storage_[head_]);
+29         head_ = (head_ + 1) % cap;
+30         --count_;
+31     }
+32
+33     return batch;
+34 }
+
+Лістинг В.3 — Налаштування через BLE-команди, перезавантаження та скидання параметрів
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/iot_client/iot_device.cpp
+
+ 1 bool IotDevice::reboot ()
+ 2 {
+ 3     cout << "[Power] Rebooting device and clearing volatile telemetry buffers..." << endl;
+ 4     imu_buffer_.clear();
+ 5     encoder_buffer_.clear();
+ 6     http_client_.clear_bearer_token();
+ 7     calibration_.valid = false;
+ 8     last_calibration_id_ = 0;
+ 9     ++reboot_count_;
+10
+11     return boot();
+12 }
+13
+14 bool IotDevice::factory_reset ()
+15 {
+16     cout << "[Config] Restoring factory default settings..." << endl;
+17
+18     if (!reset_config_to_defaults(config_path_, &config_))
+19     {
+20         cout << "[Failure] Could not save factory defaults to " << config_path_ << endl;
+21         return false;
+22     }
+23
+24     return reboot();
+25 }
+26
+27 bool IotDevice::handle_ble_command (const string& command, string* out_reply)
+28 {
+29     if (command == "REBOOT")
+30     {
+31         bool ok = reboot();
+32
+33         if (out_reply != nullptr)
+34         {
+35             *out_reply = ok ? "Device rebooted" : "Reboot failed";
+36         }
+37
+38         return ok;
+39     }
+40
+41     if (command == "RESET")
+42     {
+43         bool ok = factory_reset();
+44
+45         if (out_reply != nullptr)
+46         {
+47             *out_reply = ok ? "Factory defaults restored and saved" : "Factory reset failed";
+48         }
+49
+50         return ok;
+51     }
+52
+53     string reply;
+54
+55     if (!apply_ble_command(command, &config_, &reply))
+56     {
+57         if (out_reply != nullptr)
+58         {
+59             *out_reply = reply;
+60         }
+61
+62         return false;
+63     }
+64
+65     if (!save_config(config_path_, config_))
+66     {
+67         if (out_reply != nullptr)
+68         {
+69             *out_reply = "Failed to persist configuration to NVS file";
+70         }
+71
+72         return false;
+73     }
+74
+75     http_client_.set_base_url(config_.server_url);
+76     watchdog_.set_timeout(config_.watchdog_timeout_ms);
+77
+78     if (out_reply != nullptr)
+79     {
+80         *out_reply = reply;
+81     }
+82
+83     return true;
+84 }
+
+Лістинг В.4 — Вивантаження буфера телеметрії на сервер із контролем сторожового таймера
+
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/iot_client/iot_device.cpp
+
+ 1 bool IotDevice::flush_buffer_to_server (const string& session_title)
+ 2 {
+ 3     if (imu_buffer_.size() == 0 || encoder_buffer_.empty())
+ 4     {
+ 5         cout << "[Failure] Buffers are empty; run acquisition first" << endl;
+ 6         return false;
+ 7     }
+ 8
+ 9     string health_status;
+10
+11     if (!http_client_.check_health(&health_status))
+12     {
+13         cout << "[Buffer] Server unreachable; keeping " << imu_buffer_.size()
+14              << " IMU samples in ring buffer for later retry" << endl;
+15         return false;
+16     }
+17
+18     string error_msg;
+19
+20     if (!ensure_authenticated(&error_msg))
+21     {
+22         cout << "[Failure] Authentication failed: " << error_msg << endl;
+23         return false;
+24     }
+25
+26     if (last_calibration_id_ <= 0)
+27     {
+28         if (!calibration_.valid)
+29         {
+30             run_static_calibration(false);
+31         }
+32
+33         int cal_id = 0;
+34         long status_code = 0;
+35
+36         if (!http_client_.upload_calibration(config_.bench_id, calibration_, &cal_id, &status_code, &error_msg))
+37         {
+38             if (status_code != 403 || !http_client_.fetch_latest_calibration_id(config_.bench_id, &cal_id, &error_msg))
+39             {
+40                 cout << "[Failure] Calibration sync failed: " << error_msg << endl;
+41                 return false;
+42             }
+43         }
+44
+45         last_calibration_id_ = cal_id;
+46     }
+47
+48     int session_id = 0;
+49     string notes = "IoT client " + config_.serial_number + " (" + config_.firmware_version + ")";
+50
+51     if (!http_client_.create_session(config_.bench_id, last_calibration_id_, session_title, notes, &session_id, &error_msg))
+52     {
+53         cout << "[Failure] Session creation failed: " << error_msg << endl;
+54         return false;
+55     }
+56
+57     last_session_id_ = session_id;
+58     cout << "[HTTP] Created experiment session id=" << session_id << endl;
+59
+60     size_t uploaded_batches = 0;
+61     size_t uploaded_samples = 0;
+62
+63     while (imu_buffer_.size() > 0)
+64     {
+65         vector<ImuSample> batch = imu_buffer_.pop_batch(config_.batch_size);
+66
+67         if (!http_client_.upload_imu_batch(session_id, batch, &error_msg))
+68         {
+69             cout << "[Failure] IMU batch upload failed: " << error_msg << endl;
+70             return false;
+71         }
+72
+73         ++uploaded_batches;
+74         uploaded_samples += batch.size();
+75         uptime_ms_ += 100;
+76         watchdog_.feed(uptime_ms_);
+77     }
+78
+79     if (!http_client_.upload_encoder_batch(session_id, encoder_buffer_, &error_msg))
+80     {
+81         cout << "[Failure] Encoder batch upload failed: " << error_msg << endl;
+82         return false;
+83     }
+84
+85     size_t uploaded_events = encoder_buffer_.size();
+86     encoder_buffer_.clear();
+87
+88     double max_drift_m = 0.0;
+89     double rms_error_m = 0.0;
+90
+91     if (!http_client_.trigger_drift_calculation(session_id, &max_drift_m, &rms_error_m, &error_msg))
+92     {
+93         cout << "[Failure] Server drift calculation failed: " << error_msg << endl;
+94         return false;
+95     }
+96
+97     cout << std::fixed << std::setprecision(5);
+98     cout << "[Result] Uploaded " << uploaded_samples << " IMU samples in " << uploaded_batches
+99          << " batches and " << uploaded_events << " encoder events" << endl;
+100     cout << "[Result] Server drift analysis: max_drift_m=" << max_drift_m
+101          << " m, rms_error_m=" << rms_error_m << " m" << endl;
+102
+103     set_power_mode(PowerMode::LIGHT_SLEEP);
+104     return true;
+105 }
