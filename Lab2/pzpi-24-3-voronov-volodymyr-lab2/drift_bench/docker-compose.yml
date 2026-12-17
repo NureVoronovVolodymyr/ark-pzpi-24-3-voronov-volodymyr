@@ -3,19 +3,69 @@ services:
     image: postgres:16-alpine
     container_name: drift_bench_postgres
     environment:
-      POSTGRES_USER: drift_user
-      POSTGRES_PASSWORD: drift_password
-      POSTGRES_DB: drift_bench
+      POSTGRES_USER: ${POSTGRES_USER:-drift_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-drift_password}
+      POSTGRES_DB: ${POSTGRES_DB:-drift_bench}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U drift_user -d drift_bench"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-drift_user} -d ${POSTGRES_DB:-drift_bench}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+    networks:
+      - drift_net
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: drift_bench_api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-drift_user}:${POSTGRES_PASSWORD:-drift_password}@db:5432/${POSTGRES_DB:-drift_bench}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-drift-bench-docker-demo-secret-key-2026-secure}
+      AUTO_SEED: ${AUTO_SEED:-true}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@driftbench.ua}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-SysAdminPass2026!}
+      BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-Системний Адміністратор}
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+    ports:
+      - "${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - drift_net
+
+  iot_client:
+    build:
+      context: ./iot_client
+      dockerfile: Dockerfile
+    container_name: drift_bench_iot_client
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      IOT_SERVER_URL: http://api:8000
+    volumes:
+      - iot_nvs_data:/app/data
+    restart: "no"
+    networks:
+      - drift_net
 
 volumes:
   postgres_data:
+  iot_nvs_data:
+
+networks:
+  drift_net:
+    driver: bridge
