@@ -25,9 +25,12 @@ drift_bench/
 |-- routers/             # REST-маршрути API
 |-- services/            # Бізнес-логіка дрейфу, резервного копіювання та TLS-сертифікатів
 |-- utils/               # Автентифікація, токени, локалізація, i18n та хешування паролів
-|-- scripts/manage.py    # Допоміжні команди запуску
+|-- scripts/             # Допоміжні команди запуску, Docker entrypoint і smoke-тести
+|-- iot_client/          # C++17 IoT-клієнт стенда ESP32 (libcurl, NVS, BLE, тести)
 |-- tests/               # Інтеграційні та тестові перевірки
-+-- docker-compose.yml   # PostgreSQL для локальної розробки
+|-- Dockerfile           # Образ серверної частини FastAPI
+|-- .env.example         # Шаблон змінних середовища для розгортання
++-- docker-compose.yml   # Повний стек: PostgreSQL + FastAPI + IoT-клієнт
 ```
 
 ## Встановлення
@@ -189,16 +192,42 @@ pytest -v
 
 Тестовий режим автоматично використовує ізольовану in-memory SQLite-базу.
 
-## Docker-команди
+## Повне розгортання через Docker Compose
 
-Запустити PostgreSQL:
+Скопіюйте шаблон змінних середовища та задайте власний `JWT_SECRET_KEY`:
 
 ```bash
-python scripts/manage.py db-up
+cp .env.example .env
 ```
 
-Зупинити PostgreSQL:
+Запустіть базу даних PostgreSQL 16, серверну частину FastAPI та контейнер C++17 IoT-клієнта:
 
 ```bash
-python scripts/manage.py db-down
+docker compose up --build -d
+```
+
+Перевірте логи IoT-клієнта (калібрування, буферизація й передавання телеметрії на сервер):
+
+```bash
+docker compose logs iot_client
+```
+
+Запустіть наскрізну перевірку розгорнутої системи:
+
+```bash
+python scripts/deploy_smoke_test.py
+```
+
+Додаткові команди для контейнера IoT-клієнта (BLE-налаштування та інтерактивна консоль):
+
+```bash
+docker compose run --rm iot_client /app/drift_bench_iot --status
+docker compose run --rm iot_client /app/drift_bench_iot --ble "SET sampling_rate_hz=200"
+docker compose run --rm -it iot_client /app/drift_bench_iot
+```
+
+Зупинка контейнерів (збереження томів або повне очищення `-v`):
+
+```bash
+docker compose down
 ```
