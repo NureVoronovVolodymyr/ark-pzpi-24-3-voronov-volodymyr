@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.db
+.env
+diagrams
+iot_client/drift_bench_iot
+iot_client/test_iot_client
+iot_client/*.o
+iot_client/device_config.cfg
