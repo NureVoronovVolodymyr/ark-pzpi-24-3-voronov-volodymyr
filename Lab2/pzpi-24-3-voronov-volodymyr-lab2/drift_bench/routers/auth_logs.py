@@ -5,18 +5,10 @@ from sqlalchemy.orm import Session
 
 import crud
 import schemas
-from constants import RoleName
 from database import get_db
-from utils.auth import require_roles
 from utils.messages import get_message
 
-router = APIRouter(
-    prefix="/auth-logs",
-    tags=["Auth Logs"],
-    dependencies=[
-        Depends(require_roles(RoleName.SECURITY_ADMIN, RoleName.SYS_ADMIN))
-    ],
-)
+router = APIRouter(prefix="/auth-logs", tags=["Auth Logs"])
 
 
 @router.get("", response_model=list[schemas.AuthLogRead])

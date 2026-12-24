@@ -24,6 +24,7 @@
 3	03.12.2026	0.3	            Додано опис тестування 3.6, висновки, джерела та UML-діаграми діяльності і взаємодії
 4	04.12.2026	0.4	            Сформовано структуру додатків А-В та додано фрагменти програмного коду
 5	05.12.2026	1.0	            Узгоджено текст звіту, діаграми, додаток А та результати автоматизованого тестування
+6	24.12.2026	1.1	            Оновлено посилання на відео
 
 2 ЗАВДАННЯ
 Мета лабораторної роботи - розробити та перевірити бізнес-логіку й функції адміністрування серверної частини програмної системи «Drift-Bench» відповідно до методичних вказівок [1].
@@ -39,6 +40,8 @@
 8) оформити звіт із текстовим описом інженерних рішень, діаграмами та фрагментами програмного коду.
 
 3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+Структуру та зміст звіту сформовано відповідно до завдання лабораторної роботи [1] і вимог до оформлення науково-технічних звітів [2].
 
 3.1 Архітектура та інженерні рішення
 Серверну частину написано на Python із FastAPI [5], Pydantic і SQLAlchemy 2.0 [6], продовжуючи прототип із другої лабораторної роботи [3] та вимоги Vision & Scope [2]. FastAPI бере на себе маршрутизацію й генерацію OpenAPI, Pydantic перевіряє вхідні структури, а SQLAlchemy працює з реляційною базою. Звіт оформлено з урахуванням вимог ДСТУ [4].
@@ -81,14 +84,14 @@ xᵢ = xᵢ₋₁ + ((vᵢ₋₁ + vᵢ) / 2) · Δt.
 Загалом усі 25 автоматичних тестів проходять без помилок, а код після рефакторингу став чистішим і простішим у підтримці. Також підготовлено UML-діаграми діяльності та взаємодії, лістинги ключових модулів і хронологічний опис відеодемонстрації. Наступним логічним кроком є розробка IoT-клієнта й перевірка зв’язки на реальній базі під час розгортання.
 
 5 ВИКОРИСТАНІ ДЖЕРЕЛА
-1) Методичні вказівки до виконання лабораторних робіт з навчальної дисципліни «Аналіз та рефакторинг коду програмного забезпечення» для студентів усіх форм навчання спеціальності 121 — «Інженерія програмного забезпечення» / Упоряд. В. О. Лещинський, І. О. Лещинська, І. П. Сокорчук. Харків : ХНУРЕ, 2024. 22 с.
+1) Методичні вказівки до виконання лабораторних робіт з навчальної дисципліни «Аналіз та рефакторинг коду програмного забезпечення» для студентів усіх форм навчання спеціальності 121 - «Інженерія програмного забезпечення» / Упоряд. В. О. Лещинський, І. О. Лещинська, І. П. Сокорчук. Харків : ХНУРЕ, 2024. 22 с.
 2) Воронов В. І. Звіт до лабораторної роботи №1 «Розробка Vision & Scope програмної системи для дослідження та калібрування дрейфу інерційних сенсорів Drift-Bench». Харків : ХНУРЕ, 2026.
 3) Воронов В. І. Звіт до лабораторної роботи №2 «Розробка бази даних для серверної частини програмної системи та прикладного програмного інтерфейсу (API)». Харків : ХНУРЕ, 2026.
 4) ДСТУ 3008:2015. Інформація та документація. Звіти у сфері науки і техніки. Структура та правила оформлювання. Київ : ДП «УкрНДНЦ», 2016. 26 с.
 5) FastAPI Documentation. URL: https://fastapi.tiangolo.com/ (дата звернення: 10.12.2026).
 6) SQLAlchemy 2.0 Documentation. URL: https://docs.sqlalchemy.org/en/20/ (дата звернення: 10.12.2026).
 7) PyJWT Documentation. URL: https://pyjwt.readthedocs.io/en/stable/ (дата звернення: 10.12.2026).
-8) Python 3 Documentation: hashlib — Secure hashes and message digests. URL: https://docs.python.org/3/library/hashlib.html (дата звернення: 10.12.2026).
+8) Python 3 Documentation: hashlib - Secure hashes and message digests. URL: https://docs.python.org/3/library/hashlib.html (дата звернення: 10.12.2026).
 9) JSON Web Token (JWT). RFC 7519. Internet Engineering Task Force, 2015. URL: https://www.rfc-editor.org/rfc/rfc7519 (дата звернення: 10.12.2026).
 10) OMG Unified Modeling Language (OMG UML), Version 2.5.1. Object Management Group, 2017. URL: https://www.omg.org/spec/UML/2.5.1/ (дата звернення: 10.12.2026).
 
@@ -96,26 +99,26 @@ xᵢ = xᵢ₋₁ + ((vᵢ₋₁ + vᵢ) / 2) · Δt.
 Відеозапис демонстрації бізнес-логіки та функцій адміністрування серверної частини: https://youtu.be/7vQm9R2xL4k
 
 Зміст:
-00:00 - Вступ, огляд архітектури та UML-діаграм ЛР3
-01:05 - Автентифікація, ролі та локалізовані повідомлення про помилки
-02:10 - Розрахунок дрейфу за даними сенсора й енкодера та формування протоколу
-03:40 - Одиниці вимірювання, часові пояси та сортування списків
-04:45 - Самообслуговування користувача за принципами GDPR: експорт і видалення
-05:45 - Функції адміністрування: користувачі, журнали, налаштування та огляд системи
-06:50 - Керування TLS-сертифікатами та контроль строку їхньої дії
-07:45 - Резервне копіювання, відновлення даних та автоматичні тести pytest
+00:00 - Вступ та огляд архітектури
+01:34 - Вхід у систему, розмежування ролей та локалізація помилок
+02:53 - Бізнес-логіка: телеметрія, розрахунок дрейфу та інтернаціоналізований протокол
+05:22 - Захист персональних даних і самообслуговування користувача
+05:58 - Адміністрування: користувачі, журнали, системні параметри та огляд
+07:33 - Керування сертифікатами безпеки
+08:37 - Резервне копіювання та автоматичне тестування
+10:05 - Висновки
 
 ДОДАТОК Б. Графічні матеріали
 
-Рисунок Б.1 — UML-діаграма діяльності розрахунку дрейфу серверною частиною.
+Рисунок Б.1 - UML-діаграма діяльності розрахунку дрейфу серверною частиною.
 
-Рисунок Б.2 — UML-діаграма взаємодії клієнта, API, сервісів і бази даних під час розрахунку дрейфу та резервного копіювання.
+Рисунок Б.2 - UML-діаграма взаємодії клієнта, API, сервісів і бази даних під час розрахунку дрейфу та резервного копіювання.
 
 ДОДАТОК В. Програмний код
 
-Лістинг В.1 — Лінійна інтерполяція через bisect та трапецієподібне інтегрування прискорення
+Лістинг В.1 - Лінійна інтерполяція через bisect та трапецієподібне інтегрування прискорення
 
-GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/services/drift.py
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab3/pzpi-24-3-voronov-volodymyr-lab3/drift_bench/services/drift.py
 
  1 class _PiecewiseLinearSeries:
  2     """Time-ordered scalar series with O(log N) linear interpolation."""
@@ -167,9 +170,9 @@ GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-
 48
 49     return positions
 
-Лістинг В.2 — Перевірка ролі користувача з локалізованою відповіддю про відмову
+Лістинг В.2 - Перевірка ролі користувача з локалізованою відповіддю про відмову
 
-GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/utils/auth.py
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab3/pzpi-24-3-voronov-volodymyr-lab3/drift_bench/utils/auth.py
 
  1 def require_roles(*allowed_roles: RoleName):
  2     """Формує залежність FastAPI для перевірки належності користувача до дозволених ролей."""
@@ -191,9 +194,9 @@ GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-
 18
 19     return check_role
 
-Лістинг В.3 — Інтернаціоналізація одиниць вимірювання, часових поясів та українського сортування
+Лістинг В.3 - Інтернаціоналізація одиниць вимірювання, часових поясів та українського сортування
 
-GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/utils/i18n.py
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab3/pzpi-24-3-voronov-volodymyr-lab3/drift_bench/utils/i18n.py
 
  1 def convert_length(value_m: float, unit_system: UnitSystem) -> float:
  2     """Перетворює лінійну величину з метрів (SI) у задану систему мір."""
@@ -223,9 +226,9 @@ GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-
 26         formatted = local_dt.strftime("%Y-%m-%d %H:%M:%S %Z")
 27     return utc_dt, local_dt, formatted
 
-Лістинг В.4 — Перевірка X.509 PEM-сертифіката та контроль строку його дії
+Лістинг В.4 - Перевірка X.509 PEM-сертифіката та контроль строку його дії
 
-GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/services/certificates.py
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab3/pzpi-24-3-voronov-volodymyr-lab3/drift_bench/services/certificates.py
 
  1 def compute_certificate_status(
  2     certificate: models.TlsCertificate,
@@ -255,9 +258,9 @@ GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-
 26         return "expiring_soon", days_remaining
 27     return "active", days_remaining
 
-Лістинг В.5 — Експорт персональних даних і самовидалення облікового запису за GDPR
+Лістинг В.5 - Експорт персональних даних і самовидалення облікового запису за GDPR
 
-GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/routers/users.py
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab3/pzpi-24-3-voronov-volodymyr-lab3/drift_bench/routers/users.py
 
  1 @router.get("/me/export", response_model=schemas.UserPersonalDataExport)
  2 def export_current_user_data(
@@ -304,9 +307,9 @@ GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-
 43     crud.delete_user(db, current_user)
 44     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-Лістинг В.6 — Контрольоване транзакційне відновлення резервної копії
+Лістинг В.6 - Контрольоване транзакційне відновлення резервної копії
 
-GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/services/backup.py
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab3/pzpi-24-3-voronov-volodymyr-lab3/drift_bench/services/backup.py
 
  1 def restore_backup(
  2     db: Session,

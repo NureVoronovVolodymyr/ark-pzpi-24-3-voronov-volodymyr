@@ -1,52 +1,24 @@
 """Маршрути REST API для управління експериментальними сесіями."""
 
-from typing import Literal
-
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 import crud
-import models
 import schemas
-from constants import RoleName
 from database import get_db
-from utils.auth import get_current_user, require_roles
-from utils.i18n import locale_sort_key
-from utils.messages import get_message, resolve_locale
+from utils.messages import get_message
 
-router = APIRouter(
-    prefix="/sessions",
-    tags=["Experiment Sessions"],
-    dependencies=[Depends(get_current_user)],
-)
-SESSION_WRITE_ROLES = (
-    RoleName.RESEARCHER,
-    RoleName.BUSINESS_ADMIN,
-    RoleName.SYS_ADMIN,
-)
+router = APIRouter(prefix="/sessions", tags=["Experiment Sessions"])
 
 
 @router.get("", response_model=list[schemas.ExperimentSessionRead])
 def list_sessions(
-    request: Request,
     bench_id: int | None = None,
-    sort_by: Literal["started_at", "title"] = "started_at",
     skip: int = 0,
     limit: int = 100,
-    current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Повертає перелік експериментальних сесій із опціональним фільтром і локалізованим сортуванням."""
-    if sort_by == "title":
-        locale = resolve_locale(
-            request.headers.get("accept-language"),
-            fallback=current_user.preferred_locale,
-        )
-        all_sessions = crud.get_sessions(
-            db, bench_id=bench_id, skip=0, limit=None
-        )
-        all_sessions.sort(key=lambda item: locale_sort_key(item.title, locale))
-        return all_sessions[skip : skip + limit]
+    """Повертає перелік експериментальних сесій із опціональним фільтром за стендом."""
     return crud.get_sessions(db, bench_id=bench_id, skip=skip, limit=limit)
 
 
@@ -54,12 +26,10 @@ def list_sessions(
     "",
     response_model=schemas.ExperimentSessionRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_roles(*SESSION_WRITE_ROLES))],
 )
 def create_session(
     payload: schemas.ExperimentSessionCreate,
     request: Request,
-    current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Створює експериментальну сесію з перевіркою узгодженості стенда та калібрування."""
@@ -82,20 +52,6 @@ def create_session(
                 "bench_does_not_exist",
                 request.headers.get("accept-language"),
                 id=payload.bench_id,
-            ),
-        )
-    if payload.user_id is None:
-        payload = payload.model_copy(update={"user_id": current_user.id})
-    elif (
-        payload.user_id != current_user.id
-        and current_user.role.name
-        not in {RoleName.BUSINESS_ADMIN.value, RoleName.SYS_ADMIN.value}
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=get_message(
-                "session_other_user_create",
-                request.headers.get("accept-language"),
             ),
         )
     if not user_exists:
@@ -146,16 +102,11 @@ def get_session(
     return session_obj
 
 
-@router.put(
-    "/{session_id}",
-    response_model=schemas.ExperimentSessionRead,
-    dependencies=[Depends(require_roles(*SESSION_WRITE_ROLES))],
-)
+@router.put("/{session_id}", response_model=schemas.ExperimentSessionRead)
 def update_session(
     session_id: int,
     payload: schemas.ExperimentSessionUpdate,
     request: Request,
-    current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Оновлює сесію та гарантує, що результуюче калібрування належить результуючому стенду."""
@@ -167,19 +118,6 @@ def update_session(
                 "session_not_found",
                 request.headers.get("accept-language"),
                 id=session_id,
-            ),
-        )
-    if (
-        payload.user_id is not None
-        and payload.user_id != current_user.id
-        and current_user.role.name
-        not in {RoleName.BUSINESS_ADMIN.value, RoleName.SYS_ADMIN.value}
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=get_message(
-                "session_other_user_assign",
-                request.headers.get("accept-language"),
             ),
         )
 
@@ -248,11 +186,7 @@ def update_session(
     return crud.update_session(db, session_obj, payload)
 
 
-@router.delete(
-    "/{session_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_roles(*SESSION_WRITE_ROLES))],
-)
+@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_session(
     session_id: int, request: Request, db: Session = Depends(get_db)
 ):

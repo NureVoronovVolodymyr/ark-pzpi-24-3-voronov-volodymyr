@@ -11,12 +11,12 @@ from constants import (
     SessionStatus,
 )
 import models
-from database import SessionLocal, initialize_database
+from database import Base, SessionLocal, engine
 from utils.security import hash_password
 
 
 def seed_database() -> None:
-    initialize_database()
+    Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         role_descriptions = {

@@ -34,14 +34,10 @@ class Locale(str, Enum):
 
 class UnitSystem(str, Enum):
     SI = "SI"
-    IMPERIAL = "IMPERIAL"
-    US = "US"
 
 
 DEFAULT_LOCALE = Locale.UK.value
 DEFAULT_ERROR_LOCALE = Locale.EN.value
 DEFAULT_UNITS = UnitSystem.SI.value
-DEFAULT_SAMPLING_RATE_HZ = 100
-DEFAULT_MAX_TELEMETRY_BATCH_SIZE = 1000
 DEFAULT_BENCH_STATUS = BenchStatus.OFFLINE
 DEFAULT_SESSION_STATUS = SessionStatus.CREATED

@@ -1,24 +1,16 @@
 from datetime import datetime
-from typing import Literal
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    EmailStr,
-    Field,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from constants import (
     DEFAULT_BENCH_STATUS,
+    DEFAULT_LOCALE,
     DEFAULT_SESSION_STATUS,
+    DEFAULT_UNITS,
     BenchStatus,
     EncoderEventType,
-    Locale,
     RoleName,
     SessionStatus,
-    UnitSystem,
 )
 
 
@@ -52,8 +44,8 @@ class UserBase(BaseModel):
     role_id: int
     email: EmailStr
     full_name: str = Field(..., min_length=2, max_length=150)
-    preferred_locale: Locale = Locale.UK
-    preferred_units: UnitSystem = UnitSystem.SI
+    preferred_locale: str = Field(default=DEFAULT_LOCALE, max_length=10)
+    preferred_units: str = Field(default=DEFAULT_UNITS, max_length=10)
     is_active: bool = True
 
 
@@ -65,8 +57,8 @@ class UserUpdate(BaseModel):
     role_id: int | None = None
     email: EmailStr | None = None
     full_name: str | None = Field(default=None, min_length=2, max_length=150)
-    preferred_locale: Locale | None = None
-    preferred_units: UnitSystem | None = None
+    preferred_locale: str | None = Field(default=None, max_length=10)
+    preferred_units: str | None = Field(default=None, max_length=10)
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
 
@@ -91,26 +83,6 @@ class UserRead(UserBase):
     id: int
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
-
-
-class UserPersonalDataExport(BaseModel):
-    """Експорт персональних даних облікового запису користувача за принципами GDPR."""
-
-    exported_at: datetime
-    user: UserRead
-    sessions: list["ExperimentSessionRead"]
-    auth_logs: list["AuthLogRead"]
-
-
-class LoginRequest(BaseModel):
-    email: EmailStr
-    password: str = Field(..., min_length=1, max_length=128)
-
-
-class AccessTokenRead(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    expires_in: int
 
 
 class AuthLogCreate(BaseModel):
@@ -284,7 +256,6 @@ class EncoderEventRead(EncoderEventCreate):
 
 
 class DriftAnalysisCreate(BaseModel):
-    mean_abs_error_m: float | None = Field(default=None, ge=0)
     max_drift_m: float = Field(..., ge=0)
     rms_error_m: float = Field(..., ge=0)
     total_distance_m: float = Field(..., ge=0)
@@ -295,144 +266,3 @@ class DriftAnalysisRead(DriftAnalysisCreate):
     session_id: int
     calculated_at: datetime
     model_config = ConfigDict(from_attributes=True)
-
-
-class DriftReportRead(BaseModel):
-    """Інтернаціоналізований підсумковий протокол випробувального прогону."""
-
-    session_id: int
-    session_title: str
-    bench_id: int
-    locale: Locale
-    text_direction: Literal["ltr", "rtl"]
-    timezone: str
-    unit_system: UnitSystem
-    distance_unit: str
-    calculated_at_utc: datetime
-    calculated_at_local: datetime
-    calculated_at_formatted: str
-    imu_samples_total: int
-    imu_samples_valid: int
-    encoder_events_total: int
-    mean_abs_error: float | None
-    max_drift: float
-    rms_error: float
-    total_distance: float
-    mean_abs_error_m: float | None
-    max_drift_m: float
-    rms_error_m: float
-    total_distance_m: float
-
-
-class SystemSettingsRead(BaseModel):
-    default_sampling_rate_hz: int
-    max_telemetry_batch_size: int
-    updated_at: datetime
-    updated_by_user_id: int | None
-    model_config = ConfigDict(from_attributes=True)
-
-
-class SystemSettingsUpdate(BaseModel):
-    default_sampling_rate_hz: int | None = Field(default=None, gt=0, le=10000)
-    max_telemetry_batch_size: int | None = Field(default=None, gt=0, le=10000)
-
-    @model_validator(mode="after")
-    def require_nonempty_nonnull_update(self) -> "SystemSettingsUpdate":
-        if not self.model_fields_set:
-            raise ValueError("At least one setting must be provided")
-        if any(getattr(self, name) is None for name in self.model_fields_set):
-            raise ValueError("Settings cannot be null")
-        return self
-
-
-class AdminOverview(BaseModel):
-    generated_at: datetime
-    users_total: int
-    users_active: int
-    benches_total: int
-    sessions_total: int
-    sessions_running: int
-    imu_samples_total: int
-    encoder_events_total: int
-    auth_events_last_24h: int
-    certificates_total: int = 0
-    certificates_expiring_soon: int = 0
-
-
-class TlsCertificateCreate(BaseModel):
-    name: str = Field(..., min_length=2, max_length=120)
-    pem_certificate: str = Field(..., min_length=64, max_length=32768)
-    is_active: bool = True
-
-
-class TlsCertificateUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=2, max_length=120)
-    is_active: bool | None = None
-
-    @model_validator(mode="after")
-    def require_nonempty_nonnull_update(self) -> "TlsCertificateUpdate":
-        if not self.model_fields_set:
-            raise ValueError("At least one certificate field must be provided")
-        if any(getattr(self, name) is None for name in self.model_fields_set):
-            raise ValueError("Certificate fields cannot be null")
-        return self
-
-
-class TlsCertificateBackup(BaseModel):
-    id: int
-    name: str
-    subject: str
-    issuer: str
-    serial_number: str
-    fingerprint_sha256: str
-    not_before: datetime
-    not_after: datetime
-    is_active: bool
-    uploaded_by_user_id: int | None
-    created_at: datetime
-    model_config = ConfigDict(from_attributes=True)
-
-
-class TlsCertificateRead(TlsCertificateBackup):
-    status: Literal[
-        "active", "expiring_soon", "expired", "not_yet_valid", "inactive"
-    ]
-    days_remaining: int
-
-
-class AdminBackupUser(UserRead):
-    """Backup-only user record including the password hash for restoration."""
-
-    password_hash: str = Field(..., min_length=1, max_length=255)
-
-
-class AdminBackup(BaseModel):
-    """Versioned logical backup of server data and system settings."""
-
-    format_version: Literal[1] = 1
-    exported_at: datetime
-    roles: list[RoleRead]
-    users: list[AdminBackupUser]
-    system_settings: SystemSettingsRead | None
-    auth_logs: list[AuthLogRead]
-    benches: list[BenchRead]
-    calibrations: list[CalibrationRead]
-    sessions: list[ExperimentSessionRead]
-    imu_samples: list[ImuSampleRead]
-    encoder_events: list[EncoderEventRead]
-    drift_analyses: list[DriftAnalysisRead]
-    tls_certificates: list[TlsCertificateBackup] = Field(default_factory=list)
-
-
-class AdminBackupImportResult(BaseModel):
-    roles_imported: int
-    users_imported: int
-    system_settings_imported: bool
-    auth_logs_imported: int
-    benches_imported: int
-    calibrations_imported: int
-    sessions_imported: int
-    imu_samples_imported: int
-    encoder_events_imported: int
-    drift_analyses_imported: int
-    tls_certificates_imported: int = 0

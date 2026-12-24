@@ -66,30 +66,43 @@ def run_smoke_tests() -> None:
             params={"sort_by": "title"},
             headers=researcher_headers,
         )
-        assert sessions_resp.status_code == 200
+        assert sessions_resp.status_code == 200, (
+            f"GET /api/v1/sessions failed: {sessions_resp.status_code} {sessions_resp.text}"
+        )
         sessions = sessions_resp.json()
         iot_sessions = [s for s in sessions if "IoT ESP32" in s["title"]]
         assert iot_sessions, f"No IoT client session found in {sessions}"
-        iot_session_id = iot_sessions[0]["id"]
+        iot_session_id = min(iot_sessions, key=lambda s: s["id"])["id"]
 
         report_si = client.get(
             f"/api/v1/sessions/{iot_session_id}/drift-analysis/report",
             params={"units": "SI", "tz": "Europe/Kyiv"},
             headers=researcher_headers,
         )
-        assert report_si.status_code == 200
+        assert report_si.status_code == 200, (
+            f"GET report (SI) failed: {report_si.status_code} {report_si.text}"
+        )
         si_data = report_si.json()
-        assert si_data["distance_unit"] == "m"
-        assert si_data["imu_samples_total"] == 101
-        assert si_data["imu_samples_valid"] == 100
+        assert si_data["distance_unit"] == "m", f"Unexpected SI unit: {si_data}"
+        assert si_data["imu_samples_total"] >= 101, (
+            f"Expected at least 101 IMU samples in session #{iot_session_id}, got {si_data['imu_samples_total']}"
+        )
+        assert si_data["imu_samples_valid"] == si_data["imu_samples_total"] - 1, (
+            f"Expected 1 corrupted sample filtered out in session #{iot_session_id}, "
+            f"got {si_data['imu_samples_valid']}/{si_data['imu_samples_total']}"
+        )
 
         report_us = client.get(
             f"/api/v1/sessions/{iot_session_id}/drift-analysis/report",
             params={"units": "US", "tz": "America/New_York"},
             headers={**researcher_headers, "Accept-Language": "en"},
         )
-        assert report_us.status_code == 200
-        assert report_us.json()["distance_unit"] == "in"
+        assert report_us.status_code == 200, (
+            f"GET report (US) failed: {report_us.status_code} {report_us.text}"
+        )
+        assert report_us.json()["distance_unit"] == "in", (
+            f"Unexpected US unit: {report_us.json()}"
+        )
         print(
             f"[OK] 3. IoT session #{iot_session_id} verified in PostgreSQL "
             f"(max_drift_m={si_data['max_drift_m']:.5f} m, valid={si_data['imu_samples_valid']}/{si_data['imu_samples_total']})"

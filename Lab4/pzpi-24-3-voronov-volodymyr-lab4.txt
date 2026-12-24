@@ -24,6 +24,7 @@
 3	14.12.2026	0.3	            Описано функції налаштування, енергоспоживання, перезавантаження та результати тестування
 4	14.12.2026	0.4	            Додано висновки, використані джерела та UML-діаграми прецедентів і діяльності
 5	15.12.2026	1.0	            Сформовано додатки А-В, узгоджено лістинги коду та результати перевірки
+6	24.12.2026	1.1	            Оновлено посилання на відео
 
 2 ЗАВДАННЯ
 Мета лабораторної роботи полягає в проєктуванні, реалізації та перевірці програмного забезпечення IoT-клієнта системи Drift-Bench за методичними вказівками [1] та вимогами документа Vision & Scope [2].
@@ -31,6 +32,8 @@
 Потрібно розробити архітектуру IoT-клієнта, побудувати UML-діаграми прецедентів і діяльності, реалізувати бізнес-логіку обробки даних сенсорів і передавання на сервер, а також додати функції локального налаштування, керування живленням, перезавантаження й скидання параметрів. Роботу потрібно перевірити модульними та інтеграційними тестами, оновити репозиторій і підготувати відеодемонстрацію зі звітом за вимогами ДСТУ [4].
 
 3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+Структуру та зміст звіту сформовано відповідно до завдання лабораторної роботи [1] і вимог до оформлення науково-технічних звітів [4].
 
 3.1 Архітектура IoT-клієнта та інженерні рішення
 За стеком із Vision & Scope [2] IoT-клієнт стенда ESP32 [5] реалізовано мовою C++17. Оскільки фізичного стенда під час розробки немає, сенсорний рівень MPU-6050 [6] і лінійного енкодера винесено за шар апаратної абстракції, тож клієнт компілюється й запускається локально компілятором g++ із бібліотекою libcurl [7] і спілкується з реальним сервером FastAPI із попередньої лабораторної роботи [3].
@@ -98,7 +101,7 @@
 
 Лістинг В.1 — Статичне калібрування нуля та локальне трапецієподібне інтегрування
 
-GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/iot_client/telemetry.cpp
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab4/pzpi-24-3-voronov-volodymyr-lab4/drift_bench/iot_client/telemetry.cpp
 
  1 CalibrationData calculate_static_calibration (
  2     const ImuSample* samples,
@@ -183,7 +186,7 @@ GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-
 
 Лістинг В.2 — Кільцевий буфер телеметрії ImuRingBuffer
 
-GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/iot_client/telemetry.cpp
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab4/pzpi-24-3-voronov-volodymyr-lab4/drift_bench/iot_client/telemetry.cpp
 
  1 void ImuRingBuffer::push (const ImuSample& sample)
  2 {
@@ -222,7 +225,7 @@ GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-
 
 Лістинг В.3 — Налаштування через BLE-команди, перезавантаження та скидання параметрів
 
-GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/iot_client/iot_device.cpp
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab4/pzpi-24-3-voronov-volodymyr-lab4/drift_bench/iot_client/iot_device.cpp
 
  1 bool IotDevice::reboot ()
  2 {
@@ -311,7 +314,7 @@ GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-
 
 Лістинг В.4 — Вивантаження буфера телеметрії на сервер із контролем сторожового таймера
 
-GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab2/pzpi-24-3-voronov-volodymyr-lab2/drift_bench/iot_client/iot_device.cpp
+GitHub репозиторій: https://github.com/NureVoronovVolodymyr/ark-pzpi-24-3-voronov-volodymyr/blob/main/Lab4/pzpi-24-3-voronov-volodymyr-lab4/drift_bench/iot_client/iot_device.cpp
 
  1 bool IotDevice::flush_buffer_to_server (const string& session_title)
  2 {

@@ -1,6 +1,6 @@
 """Операції доступу до даних (CRUD) через SQLAlchemy 2.0 ORM."""
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 import models
@@ -56,12 +56,6 @@ def get_user(db: Session, user_id: int) -> models.User | None:
     return db.get(models.User, user_id)
 
 
-def get_user_by_email(db: Session, email: str) -> models.User | None:
-    """Шукає обліковий запис за адресою електронної пошти."""
-    stmt = select(models.User).where(models.User.email == email)
-    return db.scalars(stmt).first()
-
-
 def create_user(db: Session, payload: schemas.UserCreate) -> models.User:
     """Створює користувача, зберігаючи пароль виключно у вигляді хешу."""
     data = payload.model_dump(exclude={"password"})
@@ -88,17 +82,6 @@ def update_user(
     return user
 
 
-def count_active_users_with_role(db: Session, role_name: str) -> int:
-    """Повертає кількість активних користувачів із заданою назвою ролі."""
-    stmt = (
-        select(func.count())
-        .select_from(models.User)
-        .join(models.Role, models.User.role_id == models.Role.id)
-        .where(models.Role.name == role_name, models.User.is_active.is_(True))
-    )
-    return int(db.scalar(stmt) or 0)
-
-
 def delete_user(db: Session, user: models.User) -> None:
     """Видаляє користувача та очищає IP у пов'язаних записах аудиту."""
     db.execute(
@@ -108,32 +91,6 @@ def delete_user(db: Session, user: models.User) -> None:
     )
     db.delete(user)
     db.commit()
-
-
-def get_system_settings(db: Session) -> models.SystemSettings:
-    """Повертає єдиний запис налаштувань, створюючи значення за замовчуванням."""
-    settings = db.get(models.SystemSettings, 1)
-    if settings is None:
-        settings = models.SystemSettings(id=1)
-        db.add(settings)
-        db.commit()
-        db.refresh(settings)
-    return settings
-
-
-def update_system_settings(
-    db: Session,
-    settings: models.SystemSettings,
-    payload: schemas.SystemSettingsUpdate,
-    updated_by_user_id: int,
-) -> models.SystemSettings:
-    """Оновлює дозволені параметри системи та фіксує адміністратора-зміни."""
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(settings, field, value)
-    settings.updated_by_user_id = updated_by_user_id
-    db.commit()
-    db.refresh(settings)
-    return settings
 
 
 def get_auth_logs(
@@ -156,13 +113,9 @@ def create_auth_log(db: Session, payload: schemas.AuthLogCreate) -> models.AuthL
     return log_entry
 
 
-def get_benches(
-    db: Session, skip: int = 0, limit: int | None = 100
-) -> list[models.Bench]:
+def get_benches(db: Session, skip: int = 0, limit: int = 100) -> list[models.Bench]:
     """Повертає перелік зареєстрованих стендів."""
-    stmt = select(models.Bench).offset(skip)
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = select(models.Bench).offset(skip).limit(limit)
     return list(db.scalars(stmt).all())
 
 
@@ -243,10 +196,7 @@ def delete_calibration(db: Session, calibration: models.Calibration) -> None:
 
 
 def get_sessions(
-    db: Session,
-    bench_id: int | None = None,
-    skip: int = 0,
-    limit: int | None = 100,
+    db: Session, bench_id: int | None = None, skip: int = 0, limit: int = 100
 ) -> list[models.ExperimentSession]:
     """Повертає список експериментальних сесій від новіших до старіших."""
     stmt = select(models.ExperimentSession).order_by(
@@ -254,56 +204,8 @@ def get_sessions(
     )
     if bench_id is not None:
         stmt = stmt.where(models.ExperimentSession.bench_id == bench_id)
-    stmt = stmt.offset(skip)
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = stmt.offset(skip).limit(limit)
     return list(db.scalars(stmt).all())
-
-
-def get_sessions_by_user(
-    db: Session, user_id: int
-) -> list[models.ExperimentSession]:
-    """Повертає всі експериментальні сесії, створені заданим користувачем."""
-    stmt = (
-        select(models.ExperimentSession)
-        .where(models.ExperimentSession.user_id == user_id)
-        .order_by(models.ExperimentSession.started_at.desc())
-    )
-    return list(db.scalars(stmt).all())
-
-
-def get_session_telemetry_counts(
-    db: Session, session_id: int
-) -> tuple[int, int, int]:
-    """Повертає загальну та валідну кількість відліків IMU і кількість подій енкодера."""
-    imu_total = int(
-        db.scalar(
-            select(func.count())
-            .select_from(models.ImuSample)
-            .where(models.ImuSample.session_id == session_id)
-        )
-        or 0
-    )
-    imu_valid = int(
-        db.scalar(
-            select(func.count())
-            .select_from(models.ImuSample)
-            .where(
-                models.ImuSample.session_id == session_id,
-                models.ImuSample.checksum_valid.is_(True),
-            )
-        )
-        or 0
-    )
-    encoder_total = int(
-        db.scalar(
-            select(func.count())
-            .select_from(models.EncoderEvent)
-            .where(models.EncoderEvent.session_id == session_id)
-        )
-        or 0
-    )
-    return imu_total, imu_valid, encoder_total
 
 
 def get_session(db: Session, session_id: int) -> models.ExperimentSession | None:
@@ -354,18 +256,6 @@ def get_imu_samples(
         .order_by(models.ImuSample.timestamp_us.asc())
         .offset(skip)
         .limit(limit)
-    )
-    return list(db.scalars(stmt).all())
-
-
-def get_imu_samples_for_analysis(
-    db: Session, session_id: int
-) -> list[models.ImuSample]:
-    """Loads the full ordered IMU series required for drift integration."""
-    stmt = (
-        select(models.ImuSample)
-        .where(models.ImuSample.session_id == session_id)
-        .order_by(models.ImuSample.timestamp_us.asc())
     )
     return list(db.scalars(stmt).all())
 
@@ -423,18 +313,6 @@ def get_encoder_events(
         .order_by(models.EncoderEvent.timestamp_us.asc())
         .offset(skip)
         .limit(limit)
-    )
-    return list(db.scalars(stmt).all())
-
-
-def get_encoder_events_for_analysis(
-    db: Session, session_id: int
-) -> list[models.EncoderEvent]:
-    """Loads all ordered encoder references required for drift comparison."""
-    stmt = (
-        select(models.EncoderEvent)
-        .where(models.EncoderEvent.session_id == session_id)
-        .order_by(models.EncoderEvent.timestamp_us.asc())
     )
     return list(db.scalars(stmt).all())
 
@@ -501,103 +379,7 @@ def create_drift_analysis(
     return analysis
 
 
-def save_drift_analysis(
-    db: Session,
-    session_id: int,
-    *,
-    mean_abs_error_m: float,
-    max_drift_m: float,
-    rms_error_m: float,
-    total_distance_m: float,
-) -> models.DriftAnalysis:
-    """Creates or refreshes the calculated metrics for one experiment session."""
-    analysis = get_drift_analysis(db, session_id)
-    if analysis is None:
-        analysis = models.DriftAnalysis(session_id=session_id)
-        db.add(analysis)
-    analysis.mean_abs_error_m = mean_abs_error_m
-    analysis.max_drift_m = max_drift_m
-    analysis.rms_error_m = rms_error_m
-    analysis.total_distance_m = total_distance_m
-    analysis.calculated_at = models.utc_now()
-    db.commit()
-    db.refresh(analysis)
-    return analysis
-
-
 def delete_drift_analysis(db: Session, analysis: models.DriftAnalysis) -> None:
     """Видаляє запис аналізу дрейфу."""
     db.delete(analysis)
-    db.commit()
-
-
-def get_tls_certificates(
-    db: Session, skip: int = 0, limit: int = 100
-) -> list[models.TlsCertificate]:
-    """Повертає перелік зареєстрованих TLS-сертифікатів у порядку строку дії."""
-    stmt = (
-        select(models.TlsCertificate)
-        .order_by(models.TlsCertificate.not_after.asc())
-        .offset(skip)
-        .limit(limit)
-    )
-    return list(db.scalars(stmt).all())
-
-
-def get_tls_certificate(
-    db: Session, certificate_id: int
-) -> models.TlsCertificate | None:
-    """Шукає TLS-сертифікат за ідентифікатором."""
-    return db.get(models.TlsCertificate, certificate_id)
-
-
-def create_tls_certificate(
-    db: Session,
-    *,
-    name: str,
-    subject: str,
-    issuer: str,
-    serial_number: str,
-    fingerprint_sha256: str,
-    not_before,
-    not_after,
-    is_active: bool,
-    uploaded_by_user_id: int | None,
-) -> models.TlsCertificate:
-    """Реєструє метадані X.509 TLS-сертифіката у базі даних."""
-    certificate = models.TlsCertificate(
-        name=name,
-        subject=subject,
-        issuer=issuer,
-        serial_number=serial_number,
-        fingerprint_sha256=fingerprint_sha256,
-        not_before=not_before,
-        not_after=not_after,
-        is_active=is_active,
-        uploaded_by_user_id=uploaded_by_user_id,
-    )
-    db.add(certificate)
-    db.commit()
-    db.refresh(certificate)
-    return certificate
-
-
-def update_tls_certificate(
-    db: Session,
-    certificate: models.TlsCertificate,
-    payload: schemas.TlsCertificateUpdate,
-) -> models.TlsCertificate:
-    """Оновлює назву або статус активності TLS-сертифіката."""
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(certificate, field, value)
-    db.commit()
-    db.refresh(certificate)
-    return certificate
-
-
-def delete_tls_certificate(
-    db: Session, certificate: models.TlsCertificate
-) -> None:
-    """Видаляє запис TLS-сертифіката з реєстру."""
-    db.delete(certificate)
     db.commit()
